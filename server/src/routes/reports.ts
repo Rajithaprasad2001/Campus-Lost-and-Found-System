@@ -2,12 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { prisma } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
 import { requireAuth } from '../middleware/guards.js';
 import { assertCanEdit, validateImageSignature } from '../services/reportRules.js';
+import { env } from '../lib/env.js';
+import { assertWithinStorageBudget, sendStoredImage } from '../services/imageStore.js';
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth);
 
@@ -30,8 +30,7 @@ export const reportSchema = z.object({
 });
 const reportInclude = {category:true,location:true,images:{select:{id:true,mimeType:true,sizeBytes:true,uploadedAt:true}},privateDetails:true} as const;
 const toUserReport = <T extends {privateDetails?:unknown}>(r:T, canSeePrivate:boolean) => canSeePrivate?r:(({privateDetails,...rest})=>rest)(r);
-const upload = multer({storage:multer.memoryStorage(),limits:{fileSize:5*1024*1024,files:1}});
-const uploadsDir = path.resolve(process.env.FILE_UPLOAD_DIR || './uploads');
+const upload = multer({storage:multer.memoryStorage(),limits:{fileSize:env.MAX_IMAGE_BYTES,files:1}});
 
 reportsRouter.get('/metadata',async(_req,res,next)=>{
   try {
@@ -107,7 +106,6 @@ reportsRouter.post('/:id/resubmit',async(req,res,next)=>{
 });
 
 reportsRouter.post('/:id/images',upload.single('image'),async(req,res,next)=>{
-  let storedPath: string|undefined;
   try {
     const report = await prisma.report.findUnique({where:{id:req.params.id}});
     if (!report || report.reporterId!==req.user!.id) throw new ApiError(404,'Report not found.');
@@ -117,24 +115,19 @@ reportsRouter.post('/:id/images',upload.single('image'),async(req,res,next)=>{
     if (!detected) throw new ApiError(400,'Only genuine JPEG, PNG or WebP images are allowed.');
     const count = await prisma.reportImage.count({where:{reportId:report.id}});
     if (count>=3) throw new ApiError(409,'Maximum three images per report.');
+    await assertWithinStorageBudget(req.file.size);
     const storedName = crypto.randomUUID()+'.'+detected.ext;
-    await fs.mkdir(uploadsDir,{recursive:true});
-    storedPath = path.join(uploadsDir,storedName);
-    await fs.writeFile(storedPath,req.file.buffer,{flag:'wx'});
-    const record = await prisma.reportImage.create({data:{reportId:report.id,storedName,mimeType:detected.mime,sizeBytes:req.file.size}});
+    // Bytes are stored in PostgreSQL; no file is written to the (ephemeral) disk.
+    const record = await prisma.reportImage.create({data:{reportId:report.id,storedName,mimeType:detected.mime,sizeBytes:req.file.size,data:req.file.buffer},select:{id:true,mimeType:true,sizeBytes:true}});
     res.status(201).json({success:true,data:{image:{id:record.id,mimeType:record.mimeType,sizeBytes:record.sizeBytes}},message:'Image uploaded successfully.'});
-  }catch(e){ if (storedPath) await fs.unlink(storedPath).catch(()=>{}); next(e);}
+  }catch(e){next(e);}
 });
 
 reportsRouter.get('/:id/images/:imageId',async(req,res,next)=>{
   try {
-    const image = await prisma.reportImage.findUnique({where:{id:req.params.imageId},include:{report:true}});
+    const image = await prisma.reportImage.findUnique({where:{id:req.params.imageId},select:{reportId:true,storedName:true,mimeType:true,data:true,report:{select:{reporterId:true,status:true}}}});
     if (!image || image.reportId!==req.params.id) throw new ApiError(404,'Image not found.');
     if (image.report.reporterId!==req.user!.id && req.user!.role!=='ADMIN' && image.report.status!=='APPROVED') throw new ApiError(404,'Image not found.');
-    const storedPath = path.join(uploadsDir,path.basename(image.storedName));
-    res.setHeader('Content-Type',image.mimeType);
-    res.setHeader('Cache-Control','private, no-store');
-    res.setHeader('X-Content-Type-Options','nosniff');
-    res.sendFile(storedPath,err => { if(err && !res.headersSent) next(new ApiError(404,'Image file unavailable.')); });
+    sendStoredImage(res,next,image);
   }catch(e){next(e);}
 });

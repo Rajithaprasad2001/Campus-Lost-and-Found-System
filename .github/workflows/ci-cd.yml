@@ -1,0 +1,241 @@
+name: UniTrace CI/CD
+
+# CI runs on every push and PR to main. Deployment runs only on a push to
+# main, and only after the test job has passed.
+# Production: Vercel (client, rewrites /api/* to the backend) -> Render (Docker
+# image from GHCR) -> Neon PostgreSQL. See DEPLOYMENT.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Lint, test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clfr_ci
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: unitrace_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clfr_ci -d unitrace_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      PORT: '4000'
+      # Throwaway CI-only database; not a secret.
+      DATABASE_URL: postgresql://clfr_ci:ci_only_password@127.0.0.1:5432/unitrace_ci?schema=public
+      JWT_SECRET: ci-only-secret-do-not-use-in-production-at-least-32-characters
+      CLIENT_URL: http://localhost:5173
+      ALLOWED_EMAIL_DOMAINS: engug.ruh.ac.lk,ruh.ac.lk
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Install backend and frontend
+        run: |
+          npm --prefix server ci
+          npm --prefix client ci
+
+      - name: Generate Prisma client
+        working-directory: server
+        run: npx prisma generate
+
+      - name: Lint (TypeScript type check)
+        run: |
+          npm --prefix server run lint
+          npm --prefix client run lint
+
+      - name: Apply migrations to the CI database
+        working-directory: server
+        run: npx prisma migrate deploy
+
+      - name: Test
+        run: npm test
+
+      - name: Build backend and frontend
+        run: npm run build
+
+      - name: Smoke-test the API
+        shell: bash
+        run: |
+          node server/dist/index.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          for attempt in $(seq 1 25); do
+            if curl -fsS http://127.0.0.1:4000/api/v1/health && curl -fsS http://127.0.0.1:4000/api/v1/health/db; then
+              echo; echo "API health checks passed"; exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/api.log"; exit 1
+
+  deploy:
+    name: Deploy to production
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.PROD_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RENDER_API_URL: ${{ vars.RENDER_API_URL }}
+      PROD_URL: ${{ vars.PROD_URL }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check deployment configuration
+        shell: bash
+        env:
+          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          missing=0
+          for name in PROD_DATABASE_URL RENDER_DEPLOY_HOOK_URL VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID RENDER_API_URL PROD_URL; do
+            if [ -z "${!name}" ]; then echo "::error::Missing secret/variable $name (see DEPLOYMENT.md)"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+
+      # 1. Database first: migrations run BEFORE the new backend version starts.
+      #    Migrations are additive, so the currently running version keeps working.
+      - name: Apply database migrations (prisma migrate deploy)
+        working-directory: server
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: |
+          npm ci
+          npx prisma migrate deploy
+
+      - name: Seed reference data (idempotent)
+        working-directory: server
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          # Optional; set only to create/reset the first admin, then remove.
+          DEMO_ADMIN_EMAIL: ${{ secrets.DEMO_ADMIN_EMAIL }}
+          DEMO_ADMIN_PASSWORD: ${{ secrets.DEMO_ADMIN_PASSWORD }}
+        run: npm run db:seed
+
+      # 2. Backend: build the exact tested commit into an image and deploy it.
+      - name: Compute image name
+        id: image
+        shell: bash
+        run: |
+          repo_lc="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "ref=ghcr.io/${repo_lc}-api:sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "latest=ghcr.io/${repo_lc}-api:latest" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          push: true
+          build-args: APP_VERSION=${{ github.sha }}
+          tags: |
+            ${{ steps.image.outputs.ref }}
+            ${{ steps.image.outputs.latest }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy API image to Render
+        shell: bash
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+        run: |
+          encoded="$(jq -rn --arg v "$IMAGE_REF" '$v|@uri')"
+          curl -fsS -o /dev/null -X POST "${RENDER_DEPLOY_HOOK_URL}&imgURL=${encoded}"
+          echo "Render deploy triggered for $IMAGE_REF"
+
+      - name: Wait for the new API version
+        shell: bash
+        run: |
+          for attempt in $(seq 1 60); do
+            version="$(curl -fsS --max-time 90 "$RENDER_API_URL/api/v1/health" | jq -r '.data.version' || true)"
+            if [ "$version" = "$GITHUB_SHA" ]; then echo "API is live with $version"; exit 0; fi
+            echo "Waiting for API (current version: ${version:-unreachable})"; sleep 15
+          done
+          echo "::error::The new API version did not become live in time. Check the Render dashboard logs."; exit 1
+
+      # 3. Frontend: build, inject the backend origin into the rewrite, deploy.
+      - name: Build client
+        run: |
+          npm --prefix client ci
+          npm --prefix client run build
+        env:
+          VITE_API_BASE_URL: /api/v1
+
+      - name: Deploy client to Vercel
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          origin="${RENDER_API_URL%/}"
+          sed "s#__RENDER_API_ORIGIN__#${origin}#" client/vercel.json > client/dist/vercel.json
+          grep -q '__RENDER_API_ORIGIN__' client/dist/vercel.json && { echo "::error::Rewrite origin not set"; exit 1; }
+          npx --yes vercel@latest deploy client/dist --prod --yes --token "$VERCEL_TOKEN"
+
+      - name: Smoke-test production (through the Vercel rewrite)
+        shell: bash
+        run: |
+          base="${PROD_URL%/}"
+          curl -fsS -o /dev/null "$base/"
+          curl -fsS --max-time 90 "$base/api/v1/health/db" | tee /dev/stderr | jq -e --arg sha "$GITHUB_SHA" '.data.database == "connected" and .data.version == $sha'

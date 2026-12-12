@@ -1,3 +1,5 @@
+> **Superseded:** `ci.yml` and `cd.yml` were replaced by `.github/workflows/ci-cd.yml`. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the current Vercel, Render and Neon setup. This file is kept for history.
+
 # UniTrace GitHub Actions CI/CD — setup guide
 
 This package was tailored to the uploaded `clfr-sprint1` project: separate `server/` and `client/` npm lockfiles, Prisma 5, PostgreSQL, Vite, Express, and `GET /api/v1/health`.

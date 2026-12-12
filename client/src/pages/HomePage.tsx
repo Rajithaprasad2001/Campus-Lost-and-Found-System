@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, ShieldCheck, PackageCheck, ClipboardList, Building2, Clock3, MapPin, RotateCcw, LockKeyhole, CheckCircle2 } from 'lucide-react';
-import { request, type Picklist, type Report } from '../api';
+import { request, type Picklist, type Report, publicImage } from '../api';
 import { Banner } from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
 
@@ -84,7 +84,7 @@ export function HomePage() {
       <div className="uni-section-head"><div><h2>Approved Campus Reports <span className="uni-status-pill">LIVE</span></h2><p>Only approved reports are listed. Private identifying details remain protected.</p></div><span className="uni-note"><span className="tiny-dot"/> {reports.length} matching reports (up to 48)</span></div>
       {error && <div className="shell"><Banner tone="error">{error}</Banner></div>}
       {loading ? <div className="uni-no-results" role="status">Loading approved reports...</div> : reports.length === 0 ? <div className="uni-no-results"><Search size={30}/><h3>No matching reports found</h3><p>Try changing a filter, or submit a report if you lost or found an item.</p><button onClick={reset} className="uni-btn uni-btn-primary">Reset filters</button></div> : <div className="uni-items-grid">{reports.map(report => <article className="uni-item" key={report.id}>
-        <div className={`uni-item-image art-${categoryArt(report.category.name)}`}><span className="uni-item-type">{report.reportType === 'FOUND' ? 'FOUND ITEM' : 'LOST REPORT'}</span><span className="uni-item-approved"><CheckCircle2 size={12}/> APPROVED</span>{report.images.length > 0 ? <img alt={`Photo of ${report.title}`} src={`/api/v1/public/reports/${report.id}/images/${report.images[0].id}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }}/> : <span className="uni-item-emoji" role="img" aria-label={report.category.name}>{categoryEmoji(report.category.name)}</span>}</div>
+        <div className={`uni-item-image art-${categoryArt(report.category.name)}`}><span className="uni-item-type">{report.reportType === 'FOUND' ? 'FOUND ITEM' : 'LOST REPORT'}</span><span className="uni-item-approved"><CheckCircle2 size={12}/> APPROVED</span>{report.images.length > 0 ? <img alt={`Photo of ${report.title}`} src={publicImage(report.id, report.images[0].id)} style={{ width: '100%', height: '100%', objectFit: 'cover' }}/> : <span className="uni-item-emoji" role="img" aria-label={report.category.name}>{categoryEmoji(report.category.name)}</span>}</div>
         <div className="uni-item-content"><div className="uni-item-ref">{report.category.name} <span>•</span> {new Date(report.eventDate).toLocaleDateString()}</div><h3>{report.title}</h3><p>{report.publicDescription}</p><span className="uni-item-place"><MapPin size={12}/>{report.location.name}</span><div className="uni-item-bottom"><span><LockKeyhole size={13}/> Private details protected</span><Link className="uni-preview-tag" to={`/items/${report.id}`}>View item</Link></div></div>
       </article>)}</div>}
     </section>

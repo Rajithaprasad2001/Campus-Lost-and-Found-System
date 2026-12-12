@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, LockKeyhole, MapPin, Tag } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { request } from '../api';
+import { publicImage, request } from '../api';
 import { Banner, PageHeading } from '../components/Layout';
 
 type PublicReport = {
@@ -49,8 +49,8 @@ export function PublicReportPage() {
             <div><CalendarDays size={18}/><span><small>Date</small>{new Date(report.eventDate).toLocaleDateString()}</span></div>
           </div>
           {report.images.length > 0 && <><h3>Approved photographs</h3><div className="photo-grid">
-            {report.images.map(image => <a key={image.id} href={`/api/v1/public/reports/${report.id}/images/${image.id}`} target="_blank" rel="noreferrer">
-              <img alt={`Item photograph ${image.id}`} src={`/api/v1/public/reports/${report.id}/images/${image.id}`}/>
+            {report.images.map(image => <a key={image.id} href={publicImage(report.id, image.id)} target="_blank" rel="noreferrer">
+              <img alt={`Item photograph ${image.id}`} src={publicImage(report.id, image.id)}/>
             </a>)}
           </div></>}
         </div>

@@ -5,10 +5,10 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
-import path from 'node:path';
 import { prisma } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
 import { publicReportWhere } from '../services/itemAvailability.js';
+import { sendStoredImage } from '../services/imageStore.js';
 
 export const publicReportsRouter = Router();
 
@@ -78,7 +78,6 @@ publicReportsRouter.get('/reports/:id', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-const uploadsDir = path.resolve(process.env.FILE_UPLOAD_DIR || './uploads');
 publicReportsRouter.get('/reports/:id/images/:imageId', async (req, res, next) => {
   try {
     // File must belong to an approved report. Pending or rejected photos stay private.
@@ -88,14 +87,9 @@ publicReportsRouter.get('/reports/:id/images/:imageId', async (req, res, next) =
         reportId: req.params.id,
         report: publicReportWhere
       },
-      select: { storedName: true, mimeType: true }
+      select: { storedName: true, mimeType: true, data: true }
     });
     if (!image) throw new ApiError(404, 'Image not found.');
-    res.setHeader('Content-Type', image.mimeType);
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.sendFile(path.join(uploadsDir, path.basename(image.storedName)), error => {
-      if (error && !res.headersSent) next(new ApiError(404, 'Image file unavailable.'));
-    });
+    sendStoredImage(res, next, image);
   } catch (error) { next(error); }
 });

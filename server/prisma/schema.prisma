@@ -138,6 +138,9 @@ model ReportImage {
   storedName String   @unique
   mimeType   String
   sizeBytes  Int
+  // Image bytes are stored in PostgreSQL (hosting has no persistent disk).
+  // NULL only for legacy rows whose file lives in FILE_UPLOAD_DIR.
+  data       Bytes?
   uploadedAt DateTime @default(now())
   report     Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
