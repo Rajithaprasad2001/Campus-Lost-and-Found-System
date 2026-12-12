@@ -22,6 +22,7 @@ enum ReportStatus {
   APPROVED
   REJECTED
   CLOSED
+  REMOVED // soft-deleted by an administrator; never hard-deleted
 }
 
 enum ClaimStatus {
@@ -48,6 +49,7 @@ model User {
   auditEvents        AuditEvent[]
   claimedReports     Report[]                 @relation("ClaimedBy")
   decidedClaims      Claim[]                  @relation("ClaimDecider")
+  removedReports     Report[]                 @relation("RemovedBy")
 
   @@index([role])
 }
@@ -76,31 +78,37 @@ model CampusLocation {
 }
 
 model Report {
-  id                String                @id @default(uuid())
-  reporterId        String
-  reportType        ReportType
-  categoryId        Int
-  locationId        Int
-  title             String
-  publicDescription String                @db.Text
-  eventDate         DateTime              @db.Date
-  status            ReportStatus          @default(PENDING_REVIEW)
-  lastReviewReason  String?               @db.Text
+  id                  String                @id @default(uuid())
+  reporterId          String
+  reportType          ReportType
+  categoryId          Int
+  locationId          Int
+  title               String
+  publicDescription   String                @db.Text
+  eventDate           DateTime              @db.Date
+  status              ReportStatus          @default(PENDING_REVIEW)
+  lastReviewReason    String?               @db.Text
   // Item availability reuses `status`: APPROVED = available, CLOSED = claimed.
-  claimedById       String?
-  claimedAt         DateTime?
-  approvedClaimId   String?               @unique
-  createdAt         DateTime              @default(now())
-  updatedAt         DateTime              @updatedAt
-  reporter          User                  @relation("Reporter", fields: [reporterId], references: [id])
-  category          ItemCategory          @relation(fields: [categoryId], references: [id])
-  location          CampusLocation        @relation(fields: [locationId], references: [id])
-  privateDetails    PrivateReportDetails?
-  images            ReportImage[]
-  claims            Claim[]               @relation("ReportClaims")
-  reviews           ModerationReview[]
-  claimedBy         User?                 @relation("ClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
-  approvedClaim     Claim?                @relation("ApprovedClaim", fields: [approvedClaimId], references: [id], onDelete: SetNull)
+  claimedById         String?
+  claimedAt           DateTime?
+  approvedClaimId     String?               @unique
+  // Admin soft delete (status REMOVED). statusBeforeRemoval is used by Restore.
+  statusBeforeRemoval ReportStatus?
+  removedById         String?
+  removedAt           DateTime?
+  removalReason       String?               @db.Text
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  reporter            User                  @relation("Reporter", fields: [reporterId], references: [id])
+  category            ItemCategory          @relation(fields: [categoryId], references: [id])
+  location            CampusLocation        @relation(fields: [locationId], references: [id])
+  privateDetails      PrivateReportDetails?
+  images              ReportImage[]
+  claims              Claim[]               @relation("ReportClaims")
+  reviews             ModerationReview[]
+  claimedBy           User?                 @relation("ClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
+  approvedClaim       Claim?                @relation("ApprovedClaim", fields: [approvedClaimId], references: [id], onDelete: SetNull)
+  removedBy           User?                 @relation("RemovedBy", fields: [removedById], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([reporterId, createdAt])

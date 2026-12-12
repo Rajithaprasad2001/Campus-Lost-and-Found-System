@@ -160,18 +160,18 @@ describe('Requirement 1: approved/claimed items are soft-hidden from public view
     expect(row!.claimedAt).toBeInstanceOf(Date);
 
     // Admin list filters.
-    const claimedList = await (await api(`/admin/items?availability=claimed&q=${encodeURIComponent(item.title)}`, admin)).json();
+    const claimedList = await (await api(`/admin/items?status=resolved&q=${encodeURIComponent(item.title)}`, admin)).json();
     expect(claimedList.data.items).toHaveLength(1);
-    expect(claimedList.data.items[0]).toMatchObject({ id: item.id, availability: 'claimed', approvedClaimId: claimId, claimedBy: { id: winner.id } });
-    expect(claimedList.data.counts).toMatchObject({ all: 1, available: 0, claimed: 1 });
-    const availableList = await (await api(`/admin/items?availability=available&q=${encodeURIComponent(item.title)}`, admin)).json();
+    expect(claimedList.data.items[0]).toMatchObject({ id: item.id, state: 'resolved', approvedClaimId: claimId, claimedBy: { id: winner.id } });
+    expect(claimedList.data.counts).toMatchObject({ all: 1, active: 0, resolved: 1, removed: 0 });
+    const availableList = await (await api(`/admin/items?status=active&q=${encodeURIComponent(item.title)}`, admin)).json();
     expect(availableList.data.items).toHaveLength(0);
-    const allList = await (await api(`/admin/items?availability=all&q=${encodeURIComponent(item.title)}`, admin)).json();
+    const allList = await (await api(`/admin/items?status=all&q=${encodeURIComponent(item.title)}`, admin)).json();
     expect(allList.data.items).toHaveLength(1);
 
     // Admin detail: full claim history with decider + audit trail.
     const detail = await (await api(`/admin/items/${item.id}`, admin)).json();
-    expect(detail.data.item.availability).toBe('claimed');
+    expect(detail.data.item.state).toBe('resolved');
     expect(detail.data.item.claims).toHaveLength(1);
     expect(detail.data.item.claims[0]).toMatchObject({ id: claimId, status: 'APPROVED', decidedBy: { id: admin.id }, claimant: { id: winner.id } });
     expect(detail.data.auditTrail.map((event: { action: string }) => event.action)).toEqual(['CLAIM_SUBMITTED', 'CLAIM_VERIFIED', 'CLAIM_APPROVED']);

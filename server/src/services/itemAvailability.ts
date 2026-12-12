@@ -2,25 +2,37 @@ import { z } from 'zod';
 import type { Prisma, ReportStatus } from '@prisma/client';
 
 /**
- * Item availability reuses Report.status:
- *   APPROVED -> "available" (publicly visible, can be claimed)
- *   CLOSED   -> "claimed"   (a claim was approved; soft-hidden from public views)
- * Reports are never deleted when claimed.
+ * Item state reuses Report.status:
+ *   APPROVED -> "active"   (publicly visible; FOUND items can be claimed)
+ *   CLOSED   -> "resolved" (FOUND: a claim was approved)
+ *   REMOVED  -> "removed"  (soft-deleted by an administrator; restorable)
+ * Resolved and removed items are soft-hidden from public views and never deleted.
  */
 export type Availability = 'available' | 'claimed';
+export type ItemState = 'active' | 'resolved' | 'removed';
 
-// Every public (non-admin) query MUST use this filter so claimed, pending
-// and rejected reports are never exposed.
+// Every public (non-admin) query MUST use this filter so claimed, resolved,
+// removed, pending and rejected reports are never exposed.
 export const publicReportWhere = { status: 'APPROVED' } as const satisfies Prisma.ReportWhereInput;
 
-export const availabilityFilterSchema = z.enum(['all', 'available', 'claimed']).default('all');
-export type AvailabilityFilter = z.infer<typeof availabilityFilterSchema>;
+export const itemStatusFilterSchema = z.enum(['all', 'active', 'resolved', 'removed']).default('all');
+export type ItemStatusFilter = z.infer<typeof itemStatusFilterSchema>;
 
-export function adminItemsWhere(filter: AvailabilityFilter): Prisma.ReportWhereInput {
-  const status: ReportStatus[] = filter === 'available' ? ['APPROVED'] : filter === 'claimed' ? ['CLOSED'] : ['APPROVED', 'CLOSED'];
+const statusForState: Record<ItemState, ReportStatus> = { active: 'APPROVED', resolved: 'CLOSED', removed: 'REMOVED' };
+
+export function adminItemsWhere(filter: ItemStatusFilter): Prisma.ReportWhereInput {
+  const status = filter === 'all' ? Object.values(statusForState) : [statusForState[filter]];
   return { reportType: 'FOUND', status: { in: status } };
 }
 
+export function toItemState(status: ReportStatus): ItemState | null {
+  if (status === 'APPROVED') return 'active';
+  if (status === 'CLOSED') return 'resolved';
+  if (status === 'REMOVED') return 'removed';
+  return null; // still in moderation (PENDING_REVIEW / REJECTED)
+}
+
+// FOUND-item wording used by the claim review screen.
 export function toAvailability(status: ReportStatus): Availability | null {
   if (status === 'APPROVED') return 'available';
   if (status === 'CLOSED') return 'claimed';

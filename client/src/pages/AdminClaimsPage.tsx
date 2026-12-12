@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarDays, Check, ChevronRight, ClipboardCheck, ImageOff, MapPin, RefreshCcw, ShieldCheck, Tag, UserRound, X } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, ClipboardCheck, ImageOff, MapPin, RefreshCcw, ShieldCheck, Tag, Trash2, UserRound, X } from 'lucide-react';
 import { apiImage, messageRequest, request, type AdminClaim, type AdminClaimReview } from '../api';
 import { Badge, Banner, PageHeading } from '../components/Layout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { RemovePostDialog } from '../components/RemovePostDialog';
 
 type Action = 'verify' | 'approve' | 'reject';
 const when = (value: string | null | undefined) => value ? new Date(value).toLocaleString() : '—';
@@ -14,7 +15,7 @@ export function AdminClaimsPage() {
   const [selected, setSelected] = useState<AdminClaimReview | null>(null);
   const [verificationNote, setVerificationNote] = useState('');
   const [rejectionReason, setRejectionReason] = useState('');
-  const [confirming, setConfirming] = useState<'approve' | 'reject' | null>(null);
+  const [confirming, setConfirming] = useState<'approve' | 'reject' | 'remove' | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -115,6 +116,9 @@ export function AdminClaimsPage() {
             <Badge status={selected.status}/>
           </div>
 
+          {selected.itemRemoved && <Banner tone="error">
+            <strong>This post was removed</strong>{item.removedBy ? ` by ${item.removedBy.fullName}` : ''} on {when(item.removedAt)}{item.removalReason ? ` — “${item.removalReason}”` : ''}. Its claims were rejected; restore it from Items → Removed.
+          </Banner>}
           {selected.itemClaimed && <Banner tone="info">
             <strong>This item has already been claimed</strong>{item.claimedBy ? <> by {item.claimedBy.fullName} ({item.claimedBy.email})</> : null}{item.claimedAt ? <> on {when(item.claimedAt)}</> : null}.
             {item.approvedClaimId === selected.id ? ' This is the approved claim.' : ' This claim can no longer be approved.'}
@@ -178,9 +182,12 @@ export function AdminClaimsPage() {
             <small>At least 10 characters. Verify first, then approve. This note is recorded in the audit trail.</small>
           </label>}
           {isActive && <div className="claim-admin-actions">
-            {selected.status === 'PENDING' && <button type="button" className="button" disabled={busy || selected.itemClaimed || verificationNote.trim().length < 10} onClick={() => void perform('verify')}><ShieldCheck size={17}/> Verify evidence</button>}
-            <button type="button" className="button" disabled={busy || selected.itemClaimed || selected.status !== 'VERIFIED'} title={selected.status !== 'VERIFIED' ? 'Verify the claim before approving it.' : undefined} onClick={() => setConfirming('approve')}><Check size={17}/> Approve &amp; close item</button>
+            {selected.status === 'PENDING' && <button type="button" className="button" disabled={busy || selected.itemClaimed || selected.itemRemoved || verificationNote.trim().length < 10} onClick={() => void perform('verify')}><ShieldCheck size={17}/> Verify evidence</button>}
+            <button type="button" className="button" disabled={busy || selected.itemClaimed || selected.itemRemoved || selected.status !== 'VERIFIED'} title={selected.status !== 'VERIFIED' ? 'Verify the claim before approving it.' : undefined} onClick={() => setConfirming('approve')}><Check size={17}/> Approve &amp; close item</button>
             <button type="button" className="button button-danger" disabled={busy} onClick={() => setConfirming('reject')}><X size={17}/> Reject claim</button>
+          </div>}
+          {!selected.itemClaimed && !selected.itemRemoved && <div className="claim-admin-actions">
+            <button type="button" className="button button-ghost" disabled={busy} onClick={() => setConfirming('remove')}><Trash2 size={17}/> Remove post</button>
           </div>}
           <p className="claim-admin-warning">Approval closes the found-item report, rejects competing active claims and releases collection details only to this claimant.</p>
         </>}
@@ -191,6 +198,11 @@ export function AdminClaimsPage() {
       <p>Approve <strong>{selected.claimant.fullName}</strong>'s claim for <strong>{selected.report.title}</strong>?</p>
       <p className="claim-admin-warning">The item will be hidden from the public site and {selected.otherClaims.byStatus.PENDING + selected.otherClaims.byStatus.VERIFIED} other active claim(s) will be rejected automatically. This cannot be undone.</p>
     </ConfirmDialog>}
+    {selected && confirming === 'remove' && <RemovePostDialog reportId={selected.report.id} title={selected.report.title}
+      activeClaims={(selected.status === 'PENDING' || selected.status === 'VERIFIED' ? 1 : 0) + selected.otherClaims.byStatus.PENDING + selected.otherClaims.byStatus.VERIFIED}
+      onCancel={() => setConfirming(null)}
+      onError={message => { setError(message); setConfirming(null); }}
+      onDone={message => { setConfirming(null); setInfo(message); void Promise.all([load(), loadDetail(selected.id)]); }}/>}
     {selected && confirming === 'reject' && <ConfirmDialog title="Reject this claim?" confirmLabel="Reject claim" tone="danger" busy={busy} onCancel={() => setConfirming(null)} onConfirm={() => void perform('reject')}>
       <p>Reject <strong>{selected.claimant.fullName}</strong>'s claim for <strong>{selected.report.title}</strong>?</p>
       <label className="claim-action-label">Reason (optional)

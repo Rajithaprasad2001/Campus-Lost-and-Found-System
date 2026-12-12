@@ -4,4 +4,6 @@ export class ApiError extends Error {
 }
 
 export const ITEM_ALREADY_CLAIMED = 'ITEM_ALREADY_CLAIMED';
+export const ITEM_REMOVED = 'ITEM_REMOVED';
+export const itemRemovedError = () => new ApiError(409, 'This post was removed by an administrator.', ITEM_REMOVED);
 export const itemAlreadyClaimedError = () => new ApiError(409, 'This item has already been claimed by another user.', ITEM_ALREADY_CLAIMED);

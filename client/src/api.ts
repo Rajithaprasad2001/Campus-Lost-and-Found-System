@@ -6,7 +6,7 @@ export type Report = {
   title: string;
   publicDescription: string;
   reportType: 'LOST' | 'FOUND';
-  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'CLOSED';
+  status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'CLOSED' | 'REMOVED';
   eventDate: string;
   createdAt: string;
   categoryId: number;
@@ -14,6 +14,8 @@ export type Report = {
   category: Picklist;
   location: Picklist;
   lastReviewReason?: string | null;
+  removedAt?: string | null;
+  removalReason?: string | null;
   reporterId: string;
   reporter?: { id: string; fullName: string; email: string };
   images: ImageRecord[];
@@ -47,14 +49,18 @@ export type AdminClaim = Claim & {
 };
 
 export type Availability = 'available' | 'claimed';
-export type AvailabilityFilter = 'all' | Availability;
+// Admin item state: APPROVED = active, CLOSED = resolved, REMOVED = removed.
+export type ItemState = 'active' | 'resolved' | 'removed';
+export type ItemStatusFilter = 'all' | ItemState;
 type PersonRef = { id: string; fullName: string; email: string };
 
 export type AdminItemSummary = {
   id: string;
   title: string;
+  reportType: Report['reportType'];
   status: Report['status'];
-  availability: Availability | null;
+  state: ItemState | null;
+  removedAt: string | null;
   eventDate: string;
   createdAt: string;
   claimedAt: string | null;
@@ -81,18 +87,22 @@ export type ClaimHistoryEntry = {
 };
 
 export type AdminItemDetail = Report & {
-  availability: Availability | null;
+  state: ItemState | null;
   claimedAt: string | null;
   approvedClaimId: string | null;
   claimedBy: PersonRef | null;
+  removedBy: PersonRef | null;
+  statusBeforeRemoval: Report['status'] | null;
   claims: ClaimHistoryEntry[];
 };
 
 export type ClaimAuditEvent = {
   id: string;
   action: string;
+  entityType?: string;
   entityId: string;
   occurredAt: string;
+  metadata?: { reason?: string | null; previousStatus?: string; restoredStatus?: string; note?: string | null } | null;
   actor: { id: string; fullName: string; role: User['role'] };
 };
 
@@ -101,12 +111,16 @@ export type AdminClaimReview = Omit<AdminClaim, 'report'> & {
   decidedAt: string | null;
   decidedBy: PersonRef | null;
   itemClaimed: boolean;
+  itemRemoved: boolean;
   report: Pick<Report, 'id' | 'title' | 'publicDescription' | 'reportType' | 'status' | 'eventDate' | 'createdAt' | 'category' | 'location' | 'images'> & {
     availability: Availability | null;
     claimedAt: string | null;
     approvedClaimId: string | null;
     reporter: PersonRef;
     claimedBy: PersonRef | null;
+    removedAt: string | null;
+    removalReason: string | null;
+    removedBy: PersonRef | null;
     privateDetails: { secretAttributes: string | null; storageLocation: string | null; finderContact: string | null } | null;
   };
   otherClaims: {
