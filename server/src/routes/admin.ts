@@ -203,7 +203,9 @@ adminRouter.get('/claims/queue', async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// CLFR-67: full review record for the selected claim.
+// CLFR-67 + Requirement 3: full side-by-side review record. Returns the claim
+// with the complete found item (images, reporter, private details), the
+// claimant, and a summary of the other claims on the same item, in one response.
 adminRouter.get('/claims/:id', async (req, res, next) => {
   try {
     const claim = await prisma.claim.findUnique({
@@ -217,9 +219,11 @@ adminRouter.get('/claims/:id', async (req, res, next) => {
         verificationNote: true,
         verifiedAt: true,
         approvedAt: true,
+        decidedAt: true,
         createdAt: true,
         updatedAt: true,
         claimant: { select: { id: true, fullName: true, email: true } },
+        decidedBy: { select: { id: true, fullName: true, email: true } },
         report: {
           select: {
             id: true,
@@ -228,16 +232,39 @@ adminRouter.get('/claims/:id', async (req, res, next) => {
             reportType: true,
             status: true,
             eventDate: true,
+            createdAt: true,
+            claimedAt: true,
+            approvedClaimId: true,
             category: { select: { id: true, name: true } },
             location: { select: { id: true, name: true } },
-            privateDetails: { select: { secretAttributes: true } }
+            reporter: { select: { id: true, fullName: true, email: true } },
+            claimedBy: { select: { id: true, fullName: true, email: true } },
+            images: { select: { id: true, mimeType: true, sizeBytes: true }, orderBy: { uploadedAt: 'asc' } },
+            privateDetails: { select: { secretAttributes: true, storageLocation: true, finderContact: true } }
           }
         }
       }
     });
     if (!claim) throw new ApiError(404, 'Claim not found.');
+    const otherClaims = await prisma.claim.findMany({
+      where: { reportId: claim.reportId, id: { not: claim.id } },
+      select: { id: true, status: true, createdAt: true, claimant: { select: { id: true, fullName: true } } },
+      orderBy: { createdAt: 'asc' }
+    });
+    const byStatus = { PENDING: 0, VERIFIED: 0, APPROVED: 0, REJECTED: 0 };
+    for (const other of otherClaims) byStatus[other.status] += 1;
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json({ success: true, data: { claim } });
+    res.json({
+      success: true,
+      data: {
+        claim: {
+          ...claim,
+          report: { ...claim.report, availability: toAvailability(claim.report.status) },
+          itemClaimed: claim.report.status === 'CLOSED',
+          otherClaims: { total: otherClaims.length, byStatus, claims: otherClaims }
+        }
+      }
+    });
   } catch (error) { next(error); }
 });
 

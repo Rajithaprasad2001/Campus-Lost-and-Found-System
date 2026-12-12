@@ -96,6 +96,26 @@ export type ClaimAuditEvent = {
   actor: { id: string; fullName: string; role: User['role'] };
 };
 
+// Requirement 3: GET /admin/claims/:id — claim + full item + other-claim summary.
+export type AdminClaimReview = Omit<AdminClaim, 'report'> & {
+  decidedAt: string | null;
+  decidedBy: PersonRef | null;
+  itemClaimed: boolean;
+  report: Pick<Report, 'id' | 'title' | 'publicDescription' | 'reportType' | 'status' | 'eventDate' | 'createdAt' | 'category' | 'location' | 'images'> & {
+    availability: Availability | null;
+    claimedAt: string | null;
+    approvedClaimId: string | null;
+    reporter: PersonRef;
+    claimedBy: PersonRef | null;
+    privateDetails: { secretAttributes: string | null; storageLocation: string | null; finderContact: string | null } | null;
+  };
+  otherClaims: {
+    total: number;
+    byStatus: Record<ClaimStatus, number>;
+    claims: Array<{ id: string; status: ClaimStatus; createdAt: string; claimant: { id: string; fullName: string } }>;
+  };
+};
+
 export type ReportInput = {
   reportType: 'LOST' | 'FOUND';
   title: string;

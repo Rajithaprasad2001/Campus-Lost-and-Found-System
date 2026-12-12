@@ -52,11 +52,43 @@
 .claim-history-entry dd { margin: 0; overflow-wrap: anywhere; }
 .claim-audit-list { margin: 8px 0 0; padding-left: 16px; color: #8d7f83; font-size: 11px; }
 
+/* Requirement 3: side-by-side claim review (item vs claim) + confirmation dialog. */
+.claims-admin-grid:has(.claim-compare) { grid-template-columns: minmax(240px, .6fr) minmax(0, 2fr); }
+.claim-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
+.claim-compare-col { min-width: 0; padding: 16px; border: 1px solid #eadfdd; border-radius: 12px; background: #fdfbfa; }
+.claim-compare-title { margin: 0 0 12px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #7b5e6b; }
+.claim-compare-gallery { gap: 8px; margin: 0 0 12px; }
+.claim-compare-gallery img { width: 96px; height: 80px; }
+.claim-compare-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 12px; margin: 0 0 12px; font-size: 12.5px; }
+.claim-compare-list dt { display: inline-flex; align-items: center; gap: 5px; color: #8d7f83; }
+.claim-compare-list dd { margin: 0; overflow-wrap: anywhere; color: #4f4247; }
+.claim-compare-list dd small { color: #8d7f83; }
+.claim-compare-empty { display: flex; align-items: center; gap: 6px; color: #8d7f83; font-size: 12px; margin: 0 0 12px; }
+.claim-other-claims ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; font-size: 12px; }
+.claim-other-claims li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.claim-other-counts { margin-bottom: 4px !important; }
+.claim-admin-actions .button:disabled { opacity: .55; cursor: not-allowed; }
+.link-button { border: 0; background: none; padding: 0; color: #7b5e6b; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.confirm-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(40, 28, 33, .45); }
+.confirm-dialog { width: min(480px, 100%); padding: 22px; background: #fff; }
+.confirm-dialog h2 { margin: 0 0 10px; font-size: 18px; }
+.confirm-dialog p { font-size: 13px; line-height: 1.55; }
+.confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+
+@media (max-width: 1100px) {
+  .claims-admin-grid:has(.claim-compare) { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 850px) {
   .claims-admin-grid { grid-template-columns: 1fr; }
   .claims-review-panel { min-height: 280px; }
 }
+@media (max-width: 700px) {
+  .claim-compare { grid-template-columns: 1fr; }
+}
 @media (max-width: 560px) {
+  .confirm-actions { flex-direction: column-reverse; }
+  .confirm-actions .button { width: 100%; justify-content: center; }
   .claim-card { padding: 16px; }
   .claim-review-meta { grid-template-columns: 1fr; }
   .claim-admin-actions { flex-direction: column; }

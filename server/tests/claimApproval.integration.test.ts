@@ -324,3 +324,65 @@ describe('Requirement 2: only one approved claim per item', () => {
     expect((await prisma.report.findUnique({ where: { id: item.id } }))!.status).toBe('APPROVED');
   });
 });
+
+describe('Requirement 3: admin claim review (item vs claim side by side)', () => {
+  it('returns the claim with the full found item, claimant and other-claim summary in one response', async () => {
+    const owner = await createIdentity();
+    const [a, b, c] = [await createIdentity(), await createIdentity(), await createIdentity()];
+    const admin = await createIdentity(Role.ADMIN);
+    const item = await createFoundItem(owner.id);
+    await prisma.reportImage.create({ data: { reportId: item.id, storedName: `${randomUUID()}.jpg`, mimeType: 'image/jpeg', sizeBytes: 1234 } });
+    const claimA = await seedClaim(a, item.id);
+    const claimB = await seedClaim(b, item.id);
+    const claimC = await seedClaim(c, item.id);
+    await verifyClaim(admin, claimB);
+
+    const response = await api(`/admin/claims/${claimA}`, admin);
+    expect(response.status).toBe(200);
+    const { claim } = (await response.json()).data;
+    expect(claim).toMatchObject({
+      id: claimA,
+      status: 'PENDING',
+      itemClaimed: false,
+      claimant: { id: a.id, email: expect.stringContaining('@engug.ruh.ac.lk') },
+      report: {
+        id: item.id,
+        title: item.title,
+        availability: 'available',
+        category: { name: categoryName },
+        location: { name: locationName },
+        reporter: { id: owner.id },
+        privateDetails: { secretAttributes: 'Blue sticker under the battery cover.', storageLocation: 'Security desk 1', finderContact: 'Duty officer' }
+      },
+      otherClaims: { total: 2, byStatus: { PENDING: 1, VERIFIED: 1, APPROVED: 0, REJECTED: 0 } }
+    });
+    expect(claim.report.images).toHaveLength(1);
+    expect(claim.ownershipEvidence).toContain('blue sticker');
+    expect(claim.otherClaims.claims.map((other: { id: string }) => other.id).sort()).toEqual([claimB, claimC].sort());
+
+    // After another claim is approved, the review clearly shows the item as claimed.
+    expect((await api(`/admin/claims/${claimB}/approve`, admin, 'POST', {})).status).toBe(200);
+    const after = (await (await api(`/admin/claims/${claimA}`, admin)).json()).data.claim;
+    expect(after).toMatchObject({
+      status: 'REJECTED',
+      itemClaimed: true,
+      report: { availability: 'claimed', approvedClaimId: claimB, claimedBy: { id: b.id } },
+      otherClaims: { total: 2, byStatus: { APPROVED: 1, REJECTED: 1 } }
+    });
+    expect((await api(`/admin/claims/${claimA}/approve`, admin, 'POST', {})).status).toBe(409);
+
+    expect((await api(`/admin/claims/${claimA}`, a)).status).toBe(403);
+  });
+
+  it('allows rejecting without a reason and stores the default text', async () => {
+    const owner = await createIdentity();
+    const claimant = await createIdentity();
+    const admin = await createIdentity(Role.ADMIN);
+    const item = await createFoundItem(owner.id);
+    const claimId = await seedClaim(claimant, item.id);
+    expect((await api(`/admin/claims/${claimId}/reject`, admin, 'POST', {})).status).toBe(200);
+    expect(await prisma.claim.findUnique({ where: { id: claimId } })).toMatchObject({ status: 'REJECTED', rejectionReason: 'No reason provided' });
+    const tooLong = await seedClaim(await createIdentity(), item.id);
+    expect((await api(`/admin/claims/${tooLong}/reject`, admin, 'POST', { reason: 'x'.repeat(501) })).status).toBe(400);
+  });
+});

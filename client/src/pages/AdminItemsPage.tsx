@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Archive, ChevronRight, History, RefreshCcw } from 'lucide-react';
 import { apiImage, request, type AdminItemDetail, type AdminItemSummary, type AvailabilityFilter, type ClaimAuditEvent } from '../api';
 import { Badge, Banner, PageHeading } from '../components/Layout';
@@ -99,6 +100,7 @@ export function AdminItemsPage() {
                 {claim.decidedAt && <><dt>{claim.status === 'APPROVED' ? 'Approved' : 'Rejected'}</dt><dd>{when(claim.decidedAt)} by {claim.decidedBy?.fullName ?? 'unknown'}</dd></>}
                 {claim.rejectionReason && <><dt>Reason</dt><dd>{claim.rejectionReason}</dd></>}
               </dl>
+              <Link className="link-button" to={`/admin/claims?claim=${encodeURIComponent(claim.id)}`}>Open claim review</Link>
               <ul className="claim-audit-list">
                 {auditTrail.filter(event => event.entityId === claim.id).map(event => <li key={event.id}>{event.action.replace(/_/g, ' ').toLowerCase()} · {event.actor.fullName} · {when(event.occurredAt)}</li>)}
               </ul>

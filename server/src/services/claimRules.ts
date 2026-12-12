@@ -18,9 +18,11 @@ export const verifyClaimSchema = z.object({
     .max(1000)
 }).strict();
 
+export const DEFAULT_REJECTION_REASON = 'No reason provided';
+// Requirement 3: the rejection reason is optional; empty means the default text.
 export const rejectClaimSchema = z.object({
-  reason: z.string().trim().min(5, 'Provide a rejection reason.').max(500)
-}).strict();
+  reason: z.string().trim().max(500, 'Rejection reason cannot exceed 500 characters.').optional()
+}).strict().transform(({ reason }) => ({ reason: reason || DEFAULT_REJECTION_REASON }));
 
 export type ClaimableReport = {
   reportType: string;

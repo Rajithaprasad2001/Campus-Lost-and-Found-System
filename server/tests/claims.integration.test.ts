@@ -254,8 +254,9 @@ describe('Sprint 2 claim workflow integration', () => {
     });
     const claimId = (await submission.json()).data.claim.id as string;
 
-    const noReason = await api(`/admin/claims/${claimId}/reject`, admin, 'POST', {});
-    expect(noReason.status).toBe(400);
+    // The reason is optional (Requirement 3) but still validated: over-long reasons are refused.
+    const invalidReason = await api(`/admin/claims/${claimId}/reject`, admin, 'POST', { reason: 'x'.repeat(501) });
+    expect(invalidReason.status).toBe(400);
 
     const rejection = await api(`/admin/claims/${claimId}/reject`, admin, 'POST', {
       reason: 'The identifying features do not match the private details recorded for this item.'
