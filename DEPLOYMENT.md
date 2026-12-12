@@ -52,16 +52,29 @@ Neon PostgreSQL 16 (free plan; also stores uploaded images)
 Render sets `PORT` itself, and the image sets `APP_VERSION`.
 
 ### Vercel project
-No environment variables are needed. The client defaults to `/api/v1`, and the backend origin is injected into the rewrite by CI from the `RENDER_API_URL` variable.
+**The project already exists.** It is called `campus-lost-and-found-system`, in the Vercel team `abcd-e029`, and is connected to this repo through Vercel for GitHub. Do **not** import the repo again. Ask the owner of that project to do the following. Changing these settings needs the Owner (or a Member) role on the team.
+
+1. **Settings → Git → Disconnect.** GitHub Actions must be the only deployer, so that production is deployed only after the tests pass. While Git stays connected, every push to `main` would also deploy without waiting for the tests, and every PR would get a preview deployment.
+2. **Settings → Build and Deployment:**
+   - Set **Root Directory** to empty (the repository root, `./`). It is currently `server`. CI uploads only the prebuilt `client/dist` folder, so a Root Directory of `server` would not exist inside the upload.
+   - Set **Framework Preset** to `Other`.
+   - Leave the Build Command and Output Directory empty, because CI uploads files that are already built.
+3. Give you these three values for the GitHub `production` environment below. Send them privately, never in an issue or PR:
+   - **Team ID** (`team_…`): Team → Settings → General. This is `VERCEL_ORG_ID`.
+   - **Project ID** (`prj_…`): Project → Settings → General. This is `VERCEL_PROJECT_ID`.
+   - **An access token scoped to that team:** Account Settings → Tokens. This is `VERCEL_TOKEN`. The token belongs to whoever creates it, so the owner creates it, or invites you to the team so you can create your own.
+4. Check **Settings → Deployment Protection.** Vercel Authentication normally protects preview URLs only. The production URL (`PROD_URL`) must stay public, or the CI smoke test and real users will get a 302 redirect to the Vercel login page.
+
+No Vercel environment variables are needed. The client defaults to `/api/v1`. The `/api/*` rewrite comes from `client/vercel.json`: CI fills in the backend origin (from the `RENDER_API_URL` variable) and copies the file to `client/dist/vercel.json`, the root of the uploaded deployment, where Vercel reads it.
 
 ### GitHub → Settings → Environments → `production`
 | Name | Type | Value |
 |---|---|---|
 | `PROD_DATABASE_URL` | Secret | Same value as Render's `DATABASE_URL` (used by `prisma migrate deploy` and the seed) |
 | `RENDER_DEPLOY_HOOK_URL` | Secret | Render → service → Settings → Deploy Hook |
-| `VERCEL_TOKEN` | Secret | Vercel → Account Settings → Tokens |
-| `VERCEL_ORG_ID` | Secret | Vercel → Settings → General → your Team ID or Vercel ID |
-| `VERCEL_PROJECT_ID` | Secret | Vercel project → Settings → General → Project ID |
+| `VERCEL_TOKEN` | Secret | Token scoped to team `abcd-e029` (see "Vercel project" above) |
+| `VERCEL_ORG_ID` | Secret | Team ID of `abcd-e029`, from the project owner |
+| `VERCEL_PROJECT_ID` | Secret | Project ID of `campus-lost-and-found-system`, from the project owner |
 | `DEMO_ADMIN_EMAIL`, `DEMO_ADMIN_PASSWORD` | Secret (optional) | Creates the first admin on the next deploy. **Delete both after the first successful deploy**, because the seed resets that admin's password on every deploy while they are set. |
 | `RENDER_API_URL` | Variable | `https://<service>.onrender.com` |
 | `PROD_URL` | Variable | `https://<project>.vercel.app` |
