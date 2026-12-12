@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { ApiError } from '../lib/errors.js';
+import { ApiError, itemAlreadyClaimedError } from '../lib/errors.js';
+
+// Reason stored on competing claims that are auto-rejected when one claim is approved.
+export const AUTO_REJECT_REASON = 'Item already claimed by another user.';
 
 // Claim evidence is private and must never be copied into public report data.
 export const createClaimSchema = z.object({
@@ -26,6 +29,8 @@ export type ClaimableReport = {
 };
 
 export function assertClaimable(report: ClaimableReport | null, claimantId: string) {
+  // A FOUND item that was already claimed (CLOSED) gets an explicit 409.
+  if (report && report.reportType === 'FOUND' && report.status === 'CLOSED') throw itemAlreadyClaimedError();
   // Conceal unapproved / unavailable reports and only permit found items.
   if (!report || report.status !== 'APPROVED' || report.reportType !== 'FOUND') {
     throw new ApiError(404, 'Approved found report not available for claiming.');

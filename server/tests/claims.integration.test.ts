@@ -209,7 +209,7 @@ describe('Sprint 2 claim workflow integration', () => {
     const competingBody = await competingMine.json();
     const rejected = competingBody.data.claims.find((claim: { id: string }) => claim.id === competitorClaimId);
     expect(rejected.status).toBe('REJECTED');
-    expect(rejected.rejectionReason).toContain('Another claimant was approved');
+    expect(rejected.rejectionReason).toBe('Item already claimed by another user.');
   });
 
   it('rejects claims for LOST reports and reports that are not yet approved', async () => {

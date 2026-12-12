@@ -39,6 +39,15 @@ describe('CLFR-63: submit ownership claim', () => {
     ]) expect(() => assertClaimable(report, claimantId)).toThrow();
   });
 
+  it('returns 409 ITEM_ALREADY_CLAIMED for a claimed (CLOSED) found item', () => {
+    try {
+      assertClaimable({ ...found, status: 'CLOSED' }, claimantId);
+      expect.unreachable('should throw');
+    } catch (error) {
+      expect(error).toMatchObject({ status: 409, code: 'ITEM_ALREADY_CLAIMED' });
+    }
+  });
+
   it('prevents a user from claiming their own report', () => {
     expect(() => assertClaimable({ ...found, reporterId: claimantId }, claimantId)).toThrow();
   });

@@ -65,6 +65,16 @@ async function api(path: string, identity?: Identity, method = 'GET', body?: unk
   return fetch(`${baseUrl}/api/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
 }
 
+// Setup helper: inserts a PENDING claim directly so the per-IP submission
+// rate limit (10 / 15 min) is not exhausted by test setup.
+async function seedClaim(claimant: Identity, reportId: string) {
+  const claim = await prisma.claim.create({
+    data: { reportId, claimantId: claimant.id, ownershipEvidence: 'Seeded evidence: blue sticker under the battery cover.' },
+    select: { id: true }
+  });
+  return claim.id;
+}
+
 async function submitClaim(claimant: Identity, reportId: string) {
   const response = await api('/claims', claimant, 'POST', {
     reportId,
@@ -178,10 +188,139 @@ describe('Requirement 1: approved/claimed items are soft-hidden from public view
     const claimant = await createIdentity();
     const admin = await createIdentity(Role.ADMIN);
     const item = await createFoundItem(owner.id);
-    const claimId = await submitClaim(claimant, item.id);
+    const claimId = await seedClaim(claimant, item.id);
     expect((await api(`/admin/claims/${claimId}/reject`, admin, 'POST', { reason: 'Evidence does not match.' })).status).toBe(200);
     const claim = await prisma.claim.findUnique({ where: { id: claimId } });
     expect(claim).toMatchObject({ status: 'REJECTED', decidedById: admin.id });
     expect(claim!.decidedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('Requirement 2: only one approved claim per item', () => {
+  it('approving A auto-rejects the other pending and verified claims (B, C)', async () => {
+    const owner = await createIdentity();
+    const [a, b, c] = [await createIdentity(), await createIdentity(), await createIdentity()];
+    const admin = await createIdentity(Role.ADMIN);
+    const item = await createFoundItem(owner.id);
+    const claimA = await seedClaim(a, item.id);
+    const claimB = await seedClaim(b, item.id);
+    const claimC = await seedClaim(c, item.id);
+    await verifyClaim(admin, claimA);
+    await verifyClaim(admin, claimC); // C is VERIFIED, B stays PENDING
+
+    expect((await api(`/admin/claims/${claimA}/approve`, admin, 'POST', {})).status).toBe(200);
+
+    const claims = await prisma.claim.findMany({ where: { reportId: item.id } });
+    const byId = Object.fromEntries(claims.map(claim => [claim.id, claim]));
+    expect(byId[claimA].status).toBe('APPROVED');
+    for (const loser of [claimB, claimC]) {
+      expect(byId[loser]).toMatchObject({ status: 'REJECTED', rejectionReason: 'Item already claimed by another user.', decidedById: admin.id });
+    }
+    expect(claims.filter(claim => claim.status === 'APPROVED')).toHaveLength(1);
+  });
+
+  it('rejects a new claim on a claimed item with 409 and a clear message', async () => {
+    const owner = await createIdentity();
+    const winner = await createIdentity();
+    const latecomer = await createIdentity();
+    const admin = await createIdentity(Role.ADMIN);
+    const item = await createFoundItem(owner.id);
+    const claimId = await seedClaim(winner, item.id);
+    await verifyClaim(admin, claimId);
+    expect((await api(`/admin/claims/${claimId}/approve`, admin, 'POST', {})).status).toBe(200);
+
+    const late = await api('/claims', latecomer, 'POST', {
+      reportId: item.id,
+      ownershipEvidence: 'I also have a blue sticker under the battery cover of my device.'
+    });
+    expect(late.status).toBe(409);
+    const body = await late.json();
+    expect(body).toMatchObject({ success: false, code: 'ITEM_ALREADY_CLAIMED', message: 'This item has already been claimed by another user.' });
+    expect(await prisma.claim.count({ where: { reportId: item.id, claimantId: latecomer.id } })).toBe(0);
+  });
+
+  it('a second approval on the same item fails at the API level with 409', async () => {
+    const owner = await createIdentity();
+    const [a, b] = [await createIdentity(), await createIdentity()];
+    const admin = await createIdentity(Role.ADMIN);
+    const item = await createFoundItem(owner.id);
+    const claimA = await seedClaim(a, item.id);
+    const claimB = await seedClaim(b, item.id);
+    await verifyClaim(admin, claimA);
+    expect((await api(`/admin/claims/${claimA}/approve`, admin, 'POST', {})).status).toBe(200);
+
+    // Approving the auto-rejected claim is refused.
+    const again = await api(`/admin/claims/${claimB}/approve`, admin, 'POST', {});
+    expect(again.status).toBe(409);
+    expect((await again.json()).code).toBe('ITEM_ALREADY_CLAIMED');
+
+    // Even if B is forced back to VERIFIED, the conditional update refuses it.
+    await prisma.claim.update({ where: { id: claimB }, data: { status: 'VERIFIED', rejectionReason: null } });
+    const forced = await api(`/admin/claims/${claimB}/approve`, admin, 'POST', {});
+    expect(forced.status).toBe(409);
+    expect(await prisma.claim.count({ where: { reportId: item.id, status: 'APPROVED' } })).toBe(1);
+  });
+
+  it('a second approved claim is rejected by the database unique constraint', async () => {
+    const owner = await createIdentity();
+    const [a, b] = [await createIdentity(), await createIdentity()];
+    const admin = await createIdentity(Role.ADMIN);
+    const item = await createFoundItem(owner.id);
+    const claimA = await seedClaim(a, item.id);
+    const claimB = await seedClaim(b, item.id);
+    await verifyClaim(admin, claimA);
+    expect((await api(`/admin/claims/${claimA}/approve`, admin, 'POST', {})).status).toBe(200);
+
+    // Bypass the API entirely: the partial unique index must still refuse it.
+    await expect(prisma.claim.update({ where: { id: claimB }, data: { status: 'APPROVED' } }))
+      .rejects.toMatchObject({ code: 'P2002' });
+    await expect(prisma.$executeRaw`UPDATE "Claim" SET "status" = 'APPROVED' WHERE "id" = ${claimB}`)
+      .rejects.toThrow(/23505/); // PostgreSQL unique_violation
+    expect(await prisma.claim.count({ where: { reportId: item.id, status: 'APPROVED' } })).toBe(1);
+  });
+
+  it('concurrent approvals by different admins result in exactly one approved claim and clean 409s', async () => {
+    for (let round = 0; round < 3; round++) {
+      const owner = await createIdentity();
+      const admins = [await createIdentity(Role.ADMIN), await createIdentity(Role.ADMIN), await createIdentity(Role.ADMIN)];
+      const claimants = [await createIdentity(), await createIdentity(), await createIdentity()];
+      const item = await createFoundItem(owner.id);
+      const claimIds: string[] = [];
+      for (const claimant of claimants) claimIds.push(await seedClaim(claimant, item.id));
+      for (const claimId of claimIds) await verifyClaim(admins[0], claimId);
+
+      const responses = await Promise.all(claimIds.map((claimId, index) => api(`/admin/claims/${claimId}/approve`, admins[index], 'POST', {})));
+      const statuses = responses.map(response => response.status).sort();
+      expect(statuses).toEqual([200, 409, 409]);
+      for (const response of responses.filter(response => response.status === 409)) {
+        expect((await response.json()).code).toBe('ITEM_ALREADY_CLAIMED');
+      }
+
+      const claims = await prisma.claim.findMany({ where: { reportId: item.id } });
+      expect(claims.filter(claim => claim.status === 'APPROVED')).toHaveLength(1);
+      expect(claims.filter(claim => claim.status === 'REJECTED')).toHaveLength(2);
+      const report = await prisma.report.findUnique({ where: { id: item.id } });
+      expect(report!.status).toBe('CLOSED');
+      expect(report!.approvedClaimId).toBe(claims.find(claim => claim.status === 'APPROVED')!.id);
+    }
+  });
+
+  it('non-admin users cannot approve or reject claims', async () => {
+    const owner = await createIdentity();
+    const claimant = await createIdentity();
+    const otherUser = await createIdentity();
+    const admin = await createIdentity(Role.ADMIN);
+    const item = await createFoundItem(owner.id);
+    const claimId = await seedClaim(claimant, item.id);
+    await verifyClaim(admin, claimId);
+
+    for (const actor of [claimant, otherUser, owner]) {
+      expect((await api(`/admin/claims/${claimId}/approve`, actor, 'POST', {})).status).toBe(403);
+      expect((await api(`/admin/claims/${claimId}/reject`, actor, 'POST', { reason: 'Not mine to decide.' })).status).toBe(403);
+    }
+    expect((await api(`/admin/claims/${claimId}/approve`, undefined, 'POST', {})).status).toBe(401);
+    expect((await api(`/admin/claims/${claimId}/reject`, undefined, 'POST', {})).status).toBe(401);
+    expect((await prisma.claim.findUnique({ where: { id: claimId } }))!.status).toBe('VERIFIED');
+    expect((await prisma.report.findUnique({ where: { id: item.id } }))!.status).toBe('APPROVED');
   });
 });

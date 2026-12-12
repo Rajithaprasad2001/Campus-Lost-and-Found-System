@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, LockKeyhole, ShieldCheck } from 'lucide-react';
-import { request, type ClaimStatus } from '../api';
+import { isAlreadyClaimed, request, type ClaimStatus } from '../api';
 import { Banner, PageHeading } from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
 
-type ClaimableItem = { id: string; title: string; reportType: 'LOST' | 'FOUND'; status: 'APPROVED'; category: { name: string }; location: { name: string } };
+type ClaimableItem = { id: string; title: string; reportType: 'LOST' | 'FOUND'; status: 'APPROVED' | 'CLOSED'; category: { name: string }; location: { name: string } };
 type ClaimReceipt = { id: string; reportId: string; status: ClaimStatus; createdAt: string };
 
 export function ClaimFormPage() {
@@ -17,6 +17,7 @@ export function ClaimFormPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<ClaimReceipt | null>(null);
+  const [claimed, setClaimed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -24,7 +25,7 @@ export function ClaimFormPage() {
     setError('');
     if (!id) { setError('Item not found.'); setLoading(false); return; }
     request<{ report: ClaimableItem }>(`/public/reports/${encodeURIComponent(id)}`)
-      .then(({ report }) => { if (active) setItem(report); })
+      .then(({ report }) => { if (active) { setItem(report); setClaimed(report.status === 'CLOSED'); } })
       .catch(reason => { if (active) setError((reason as Error).message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -32,7 +33,7 @@ export function ClaimFormPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!id || submitting || receipt) return;
+    if (!id || submitting || receipt || claimed) return;
     setError('');
     setSubmitting(true);
     try {
@@ -41,7 +42,11 @@ export function ClaimFormPage() {
       });
       setReceipt(claim);
       setEvidence('');
-    } catch (reason) { setError((reason as Error).message); }
+    } catch (reason) {
+      // Another claim was approved while this page was open: lock the form.
+      if (isAlreadyClaimed(reason)) setClaimed(true);
+      setError((reason as Error).message);
+    }
     finally { setSubmitting(false); }
   }
 
@@ -69,7 +74,7 @@ export function ClaimFormPage() {
           </label>
         </div>
         <div className="claim-privacy-note"><LockKeyhole size={18}/><span>Your response is saved privately and is not displayed to other users.</span></div>
-        <button className="button button-block" type="submit" disabled={submitting || evidence.trim().length < 20 || evidence.trim().length > 1000}>{submitting ? 'Submitting claim…' : 'Submit claim for review'}</button>
+        <button className="button button-block" type="submit" disabled={claimed || submitting || evidence.trim().length < 20 || evidence.trim().length > 1000}>{claimed ? 'Item already claimed' : submitting ? 'Submitting claim…' : 'Submit claim for review'}</button>
       </form>
       <aside className="panel claim-help-panel"><ShieldCheck size={28}/><h3>What happens next?</h3><p>1. Your claim is saved as pending.</p><p>2. An authorized officer compares your evidence with private item details.</p><p>3. After verification and final approval, collection details become available in My Claims.</p><p className="muted">Do not submit evidence about someone else's property.</p></aside>
     </div>}

@@ -1,19 +1,24 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
-import { ApiError } from '../lib/errors.js';
+import { ApiError, itemAlreadyClaimedError } from '../lib/errors.js';
 import { requireAuth, requireAdmin } from '../middleware/guards.js';
 import { assertCanModerate } from '../services/reportRules.js';
 import {
   assertClaimCanBeApproved,
   assertClaimCanBeRejected,
   assertClaimCanBeVerified,
+  AUTO_REJECT_REASON,
   rejectClaimSchema,
   verifyClaimSchema
 } from '../services/claimRules.js';
 import { adminItemsWhere, availabilityFilterSchema, toAvailability } from '../services/itemAvailability.js';
 
 export const adminRouter = Router();
+
+function isPrismaError(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
+}
 adminRouter.use(requireAuth, requireAdmin);
 
 const reportInclude = {
@@ -247,6 +252,7 @@ adminRouter.post('/claims/:id/verify', async (req, res, next) => {
         select: { id: true, reportId: true, status: true, report: { select: { status: true, reportType: true } } }
       });
       if (!current) throw new ApiError(404, 'Claim not found.');
+      if (current.report.status === 'CLOSED') throw itemAlreadyClaimedError();
       assertClaimCanBeVerified(current.status);
       if (current.report.status !== 'APPROVED' || current.report.reportType !== 'FOUND') {
         throw new ApiError(409, 'The found-item report is no longer available for verification.');
@@ -270,8 +276,12 @@ adminRouter.post('/claims/:id/verify', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// CLFR-68: approve only a verified claim. Lock the report row so a new claim
-// cannot race with closure. Reject competing active claims in the same transaction.
+// CLFR-68 + Requirement 2: approve only a verified claim, atomically.
+// 1. Lock the report row (serialises concurrent approvals and new submissions).
+// 2. Conditional update: report APPROVED -> CLOSED; 409 if it was already claimed.
+// 3. Claim VERIFIED -> APPROVED.
+// 4. Auto-reject every other PENDING/VERIFIED claim for the item.
+// The partial unique index "Claim_one_approved_per_report_key" is the final DB guard.
 adminRouter.post('/claims/:id/approve', async (req, res, next) => {
   try {
     await prisma.$transaction(async (tx) => {
@@ -285,6 +295,8 @@ adminRouter.post('/claims/:id/approve', async (req, res, next) => {
         select: { id: true, reportId: true, claimantId: true, status: true, report: { select: { status: true, reportType: true } } }
       });
       if (!claim) throw new ApiError(404, 'Claim not found.');
+      // Check the item first so a losing concurrent approval gets a clear message.
+      if (claim.report.status === 'CLOSED') throw itemAlreadyClaimedError();
       assertClaimCanBeApproved(claim.status);
       if (claim.report.status !== 'APPROVED' || claim.report.reportType !== 'FOUND') {
         throw new ApiError(409, 'The found-item report is no longer available for approval.');
@@ -298,7 +310,7 @@ adminRouter.post('/claims/:id/approve', async (req, res, next) => {
         where: { id: claim.reportId, status: 'APPROVED', reportType: 'FOUND' },
         data: { status: 'CLOSED', claimedById: claim.claimantId, claimedAt: decidedAt, approvedClaimId: claim.id }
       });
-      if (!closedReport.count) throw new ApiError(409, 'This item has already been closed or claimed.');
+      if (!closedReport.count) throw itemAlreadyClaimedError();
 
       const approvedClaim = await tx.claim.updateMany({
         where: { id: claim.id, status: 'VERIFIED' },
@@ -312,7 +324,7 @@ adminRouter.post('/claims/:id/approve', async (req, res, next) => {
           id: { not: claim.id },
           status: { in: ['PENDING', 'VERIFIED'] }
         },
-        data: { status: 'REJECTED', rejectionReason: 'Another claimant was approved for this item.', decidedById: adminId, decidedAt }
+        data: { status: 'REJECTED', rejectionReason: AUTO_REJECT_REASON, decidedById: adminId, decidedAt }
       });
 
       await tx.auditEvent.create({
@@ -326,7 +338,12 @@ adminRouter.post('/claims/:id/approve', async (req, res, next) => {
       });
     });
     res.json({ success: true, message: 'Claim approved. The found item is closed and collection details are released to the approved claimant.' });
-  } catch (error) { next(error); }
+  } catch (error) {
+    // P2002: the one-approved-claim-per-item unique index fired.
+    // P2034: a concurrent transaction conflicted. Both mean another approval won.
+    if (isPrismaError(error, 'P2002') || isPrismaError(error, 'P2034')) return next(itemAlreadyClaimedError());
+    next(error);
+  }
 });
 
 // CLFR-69: reject pending or verified claims with an explicit reason.

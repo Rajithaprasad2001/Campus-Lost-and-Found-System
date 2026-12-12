@@ -1,3 +1,7 @@
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  // `code` is an optional machine-readable reason the client can branch on.
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
+
+export const ITEM_ALREADY_CLAIMED = 'ITEM_ALREADY_CLAIMED';
+export const itemAlreadyClaimedError = () => new ApiError(409, 'This item has already been claimed by another user.', ITEM_ALREADY_CLAIMED);

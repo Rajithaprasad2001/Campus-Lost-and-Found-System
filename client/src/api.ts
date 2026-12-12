@@ -111,10 +111,18 @@ export type ReportInput = {
 type ApiResponse<T> = {
   success: boolean;
   message?: string;
+  code?: string;
   data: T;
   details?: { issues?: Array<{ path: (string | number)[]; message: string }> };
 };
 const base = '/api/v1';
+
+export const ITEM_ALREADY_CLAIMED = 'ITEM_ALREADY_CLAIMED';
+// Error thrown by request(); `code` carries the API's machine-readable reason, if any.
+export class ApiRequestError extends Error {
+  constructor(message: string, public status: number, public code?: string) { super(message); }
+}
+export const isAlreadyClaimed = (error: unknown) => error instanceof ApiRequestError && error.code === ITEM_ALREADY_CLAIMED;
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const isForm = init.body instanceof FormData;
@@ -131,7 +139,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   }
   if (!response.ok) {
     const issue = parsed.details?.issues?.[0];
-    throw new Error(issue ? `${issue.path.join('.') || 'Form'}: ${issue.message}` : parsed.message || 'Request failed.');
+    throw new ApiRequestError(issue ? `${issue.path.join('.') || 'Form'}: ${issue.message}` : parsed.message || 'Request failed.', response.status, parsed.code);
   }
   return parsed.data;
 }
@@ -142,8 +150,8 @@ export async function messageRequest(path: string, init: RequestInit = {}) {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init.headers }
   });
-  const parsed = await response.json() as { success: boolean; message: string };
-  if (!response.ok) throw new Error(parsed.message || 'Request failed.');
+  const parsed = await response.json() as { success: boolean; message: string; code?: string };
+  if (!response.ok) throw new ApiRequestError(parsed.message || 'Request failed.', response.status, parsed.code);
   return parsed.message;
 }
 
