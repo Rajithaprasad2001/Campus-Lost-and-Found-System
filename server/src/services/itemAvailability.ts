@@ -4,7 +4,8 @@ import type { Prisma, ReportStatus } from '@prisma/client';
 /**
  * Item state reuses Report.status:
  *   APPROVED -> "active"   (publicly visible; FOUND items can be claimed)
- *   CLOSED   -> "resolved" (FOUND: a claim was approved)
+ *   CLOSED   -> "resolved" (FOUND: a claim was approved or it was matched to a LOST
+ *                           report; LOST: marked as found / returned)
  *   REMOVED  -> "removed"  (soft-deleted by an administrator; restorable)
  * Resolved and removed items are soft-hidden from public views and never deleted.
  */
@@ -17,12 +18,14 @@ export const publicReportWhere = { status: 'APPROVED' } as const satisfies Prism
 
 export const itemStatusFilterSchema = z.enum(['all', 'active', 'resolved', 'removed']).default('all');
 export type ItemStatusFilter = z.infer<typeof itemStatusFilterSchema>;
+export const itemTypeFilterSchema = z.enum(['all', 'lost', 'found']).default('all');
+export type ItemTypeFilter = z.infer<typeof itemTypeFilterSchema>;
 
 const statusForState: Record<ItemState, ReportStatus> = { active: 'APPROVED', resolved: 'CLOSED', removed: 'REMOVED' };
 
-export function adminItemsWhere(filter: ItemStatusFilter): Prisma.ReportWhereInput {
+export function adminItemsWhere(filter: ItemStatusFilter, type: ItemTypeFilter = 'all'): Prisma.ReportWhereInput {
   const status = filter === 'all' ? Object.values(statusForState) : [statusForState[filter]];
-  return { reportType: 'FOUND', status: { in: status } };
+  return { ...(type === 'all' ? {} : { reportType: type === 'lost' ? 'LOST' : 'FOUND' }), status: { in: status } };
 }
 
 export function toItemState(status: ReportStatus): ItemState | null {

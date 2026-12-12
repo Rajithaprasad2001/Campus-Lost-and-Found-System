@@ -12,8 +12,17 @@ import {
   rejectClaimSchema,
   verifyClaimSchema
 } from '../services/claimRules.js';
-import { adminItemsWhere, itemStatusFilterSchema, toAvailability, toItemState } from '../services/itemAvailability.js';
-import { assertRemovable, assertRestorable, REMOVAL_CLAIM_REASON, removeReportSchema } from '../services/itemModeration.js';
+import { adminItemsWhere, itemStatusFilterSchema, itemTypeFilterSchema, toAvailability, toItemState } from '../services/itemAvailability.js';
+import {
+  assertLostResolvable,
+  assertMatchable,
+  assertRemovable,
+  assertRestorable,
+  MATCH_CLOSED_CLAIM_REASON,
+  REMOVAL_CLAIM_REASON,
+  removeReportSchema,
+  resolveLostSchema
+} from '../services/itemModeration.js';
 
 export const adminRouter = Router();
 
@@ -84,9 +93,10 @@ adminRouter.post('/reports/:id/reject', async (req, res, next) => {
 
 // Admin item list. Claimed, resolved and removed items are soft-hidden from the
 // public site but always visible here. status=all|active|resolved|removed maps to
-// Report.status APPROVED / CLOSED / REMOVED.
+// Report.status APPROVED / CLOSED / REMOVED; type=all|lost|found.
 const itemsQuerySchema = z.object({
   status: itemStatusFilterSchema,
+  type: itemTypeFilterSchema,
   q: z.string().trim().max(100).optional()
 });
 
@@ -94,14 +104,14 @@ const personSelect = { select: { id: true, fullName: true, email: true } } as co
 
 adminRouter.get('/items', async (req, res, next) => {
   try {
-    const { status, q } = itemsQuerySchema.parse(req.query);
+    const { status, type, q } = itemsQuerySchema.parse(req.query);
     const search = q ? { OR: [
       { title: { contains: q, mode: 'insensitive' as const } },
       { publicDescription: { contains: q, mode: 'insensitive' as const } }
     ] } : {};
     const [items, active, resolved, removed] = await Promise.all([
       prisma.report.findMany({
-        where: { ...adminItemsWhere(status), ...search },
+        where: { ...adminItemsWhere(status, type), ...search },
         select: {
           id: true,
           title: true,
@@ -112,6 +122,7 @@ adminRouter.get('/items', async (req, res, next) => {
           claimedAt: true,
           approvedClaimId: true,
           removedAt: true,
+          resolvedAt: true,
           category: { select: { id: true, name: true } },
           location: { select: { id: true, name: true } },
           claimedBy: personSelect,
@@ -120,9 +131,9 @@ adminRouter.get('/items', async (req, res, next) => {
         orderBy: { createdAt: 'desc' },
         take: 200
       }),
-      prisma.report.count({ where: { ...adminItemsWhere('active'), ...search } }),
-      prisma.report.count({ where: { ...adminItemsWhere('resolved'), ...search } }),
-      prisma.report.count({ where: { ...adminItemsWhere('removed'), ...search } })
+      prisma.report.count({ where: { ...adminItemsWhere('active', type), ...search } }),
+      prisma.report.count({ where: { ...adminItemsWhere('resolved', type), ...search } }),
+      prisma.report.count({ where: { ...adminItemsWhere('removed', type), ...search } })
     ]);
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({
@@ -141,11 +152,14 @@ adminRouter.get('/items', async (req, res, next) => {
 adminRouter.get('/items/:id', async (req, res, next) => {
   try {
     const item = await prisma.report.findFirst({
-      where: { id: req.params.id, reportType: 'FOUND' },
+      where: { id: req.params.id },
       include: {
         ...reportInclude,
         claimedBy: personSelect,
         removedBy: personSelect,
+        resolvedBy: personSelect,
+        matchedReport: { select: { id: true, title: true, reportType: true, status: true } },
+        matchedBy: { select: { id: true, title: true, reportType: true, status: true } },
         claims: {
           select: {
             id: true,
@@ -216,6 +230,63 @@ adminRouter.post('/reports/:id/remove', async (req, res, next) => {
     res.json({
       success: true,
       message: result.rejectedClaims ? `Post removed. ${result.rejectedClaims} active claim(s) were rejected.` : 'Post removed. It is no longer visible to the public.',
+      data: result
+    });
+  } catch (error) { next(error); }
+});
+
+// Issue 2: mark an active LOST report as found / returned (status CLOSED).
+// Optionally link it to a FOUND report and close that one too, rejecting the
+// FOUND report's active claims. Both rows are locked in a fixed order.
+adminRouter.post('/reports/:id/resolve', async (req, res, next) => {
+  try {
+    const { note, matchedReportId, closeMatched } = resolveLostSchema.parse(req.body ?? {});
+    const adminId = req.user!.id;
+    const result = await prisma.$transaction(async (tx) => {
+      const ids = [req.params.id, ...(matchedReportId ? [matchedReportId] : [])].sort();
+      await tx.$queryRaw`SELECT "id" FROM "Report" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR UPDATE`;
+      const select = { id: true, reportType: true, status: true } as const;
+      const lost = await tx.report.findUnique({ where: { id: req.params.id }, select });
+      assertLostResolvable(lost);
+      const found = matchedReportId ? await tx.report.findUnique({ where: { id: matchedReportId }, select }) : null;
+      if (matchedReportId) assertMatchable(lost!, found, closeMatched);
+      const now = new Date();
+
+      const updated = await tx.report.updateMany({
+        where: { id: lost!.id, status: 'APPROVED', reportType: 'LOST' },
+        data: { status: 'CLOSED', resolvedById: adminId, resolvedAt: now, resolutionNote: note, matchedReportId: matchedReportId ?? null }
+      });
+      if (!updated.count) throw new ApiError(409, 'Report status changed. Refresh and try again.');
+      await tx.auditEvent.create({
+        data: { actorId: adminId, action: 'REPORT_RESOLVED', entityType: 'REPORT', entityId: lost!.id, metadata: { note, matchedReportId: matchedReportId ?? null, closedMatched: Boolean(found && closeMatched) } }
+      });
+
+      let rejectedClaims = 0;
+      if (found && closeMatched) {
+        const closed = await tx.report.updateMany({
+          where: { id: found.id, status: 'APPROVED', reportType: 'FOUND' },
+          data: { status: 'CLOSED', resolvedById: adminId, resolvedAt: now, resolutionNote: note, matchedReportId: lost!.id }
+        });
+        if (!closed.count) throw new ApiError(409, 'The matched found report changed. Refresh and try again.');
+        const activeClaims = await tx.claim.findMany({ where: { reportId: found.id, status: { in: ['PENDING', 'VERIFIED'] } }, select: { id: true } });
+        if (activeClaims.length) {
+          await tx.claim.updateMany({
+            where: { id: { in: activeClaims.map(claim => claim.id) } },
+            data: { status: 'REJECTED', rejectionReason: MATCH_CLOSED_CLAIM_REASON, decidedById: adminId, decidedAt: now }
+          });
+        }
+        rejectedClaims = activeClaims.length;
+        await tx.auditEvent.create({
+          data: { actorId: adminId, action: 'REPORT_RESOLVED', entityType: 'REPORT', entityId: found.id, metadata: { note, matchedReportId: lost!.id, via: 'MATCHED_LOST_REPORT', rejectedClaimIds: activeClaims.map(claim => claim.id) } }
+        });
+      }
+      return { closedMatched: Boolean(found && closeMatched), rejectedClaims };
+    });
+    res.json({
+      success: true,
+      message: result.closedMatched
+        ? `Lost report marked as found. The matched found report was closed too${result.rejectedClaims ? ` and ${result.rejectedClaims} active claim(s) were rejected` : ''}.`
+        : 'Lost report marked as found / returned. It is no longer visible to the public.',
       data: result
     });
   } catch (error) { next(error); }

@@ -6,7 +6,7 @@ Found-item availability reuses `Report.status`. No new status column was added.
 | `Report.status` | Admin API `availability` | Public site |
 |---|---|---|
 | `APPROVED` | `available` | Visible and claimable |
-| `CLOSED` | `claimed` | Hidden (soft hide). The row is never deleted. |
+| `CLOSED` | `claimed` | Hidden (soft hide). The row is never deleted. FOUND: claim approved or matched to a LOST report. LOST: marked as found or returned. |
 | `REMOVED` | (state `removed`) | Hidden. Soft-deleted by an admin and restorable. |
 
 The admin item API reports a `state` for each item: `active` (`APPROVED`), `resolved` (`CLOSED`) or `removed` (`REMOVED`).
@@ -33,10 +33,11 @@ A unique-index violation (`P2002`) or a transaction conflict (`P2034`) also retu
 ## Endpoints added or changed
 | Method | Endpoint | Change |
 |---|---|---|
-| GET | `/api/v1/admin/items?status=all\|active\|resolved\|removed&q=` | **New.** Items with claim counts and tab counts. |
+| GET | `/api/v1/admin/items?type=all\|lost\|found&status=all\|active\|resolved\|removed&q=` | **New.** LOST and FOUND items with claim counts and tab counts. |
 | GET | `/api/v1/admin/items/:id` | **New.** The item, its full claim history (claimant, status, decider, timestamps), the claim audit trail and `itemEvents` (the item's own audit events). |
 | POST | `/api/v1/admin/reports/:id/remove` | **New, admin only.** Soft delete with an optional `reason` (max 500 characters). |
 | POST | `/api/v1/admin/reports/:id/restore` | **New, admin only.** Restores the report to `statusBeforeRemoval`. |
+| POST | `/api/v1/admin/reports/:id/resolve` | **New, admin only.** Marks an active LOST report as found or returned. Body: `{ note?, matchedReportId?, closeMatched? }`. |
 | GET | `/api/v1/admin/claims/:id` | **Extended.** Adds the full item (images, reporter, private details, claimed info), `itemClaimed` and an `otherClaims` summary. |
 | POST | `/api/v1/admin/claims/:id/reject` | The `reason` is now optional (max 500 characters). Empty stores "No reason provided". |
 | POST | `/api/v1/claims` | Returns 409 `ITEM_ALREADY_CLAIMED` for a claimed item (was 404). |
@@ -59,3 +60,20 @@ Error responses may now include a machine-readable `code` field. This is backwar
   - Admin → Items has All / Active / Resolved / Removed tabs, Remove post (confirmation with an optional reason), Restore post, and an item history.
   - The claim review screen has Remove post, plus a banner when the post is removed.
   - The reporter sees a "Removed by an administrator" banner, with the reason, on their report.
+
+## Marking a LOST report as found or returned
+- **Statuses:** this reuses `CLOSED`, just as claimed FOUND items do. Migration `20261215101000_report_resolution` adds `resolvedById`, `resolvedAt`, `resolutionNote` and `matchedReportId` (a self-reference to the matching report). It backfills `resolvedAt` for any LOST report that was already `CLOSED`.
+- **Rules:**
+  - Only an **active** (`APPROVED`) **LOST** report can be resolved. Otherwise the endpoint returns 409; FOUND items are resolved through claims.
+  - The note is optional (max 1000 characters). The resolved report is hidden from every public view.
+- **Matching** (optional), with `matchedReportId` set to a FOUND report:
+  - **`closeMatched: false`:** only the LOST report is closed and linked. The FOUND report stays active.
+  - **`closeMatched: true`:** the FOUND report must be active. It's closed too (`CLOSED` + resolved fields, linked back), and its `PENDING`/`VERIFIED` claims are rejected with the reason "Item returned to its owner (matched lost report)".
+  - Both rows are locked in ID order in one transaction. A removed FOUND report can't be matched.
+- **Audit:** an `AuditEvent` `REPORT_RESOLVED` is recorded for the LOST report (note, match, whether the match was closed). Another is recorded for the FOUND report when it's closed through the match.
+- **Reopening a resolved LOST report** isn't supported yet (not requested). An admin can still remove it.
+- **UI:**
+  - Admin → **Items** (renamed from Found Items) has type tabs (Lost & Found / Lost / Found) and status tabs (All / Active / Resolved / Removed).
+  - An active LOST item has **Mark as found / returned**: a dialog with an optional note, an optional matching found report, and "Also close the matched found report".
+  - Resolved items show who resolved them and when, the note, and links to the matched report.
+  - The reporter sees "Marked as found by admin" on My Reports and a banner, with the note, on the report page.

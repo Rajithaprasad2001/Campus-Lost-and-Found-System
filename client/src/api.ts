@@ -16,6 +16,8 @@ export type Report = {
   lastReviewReason?: string | null;
   removedAt?: string | null;
   removalReason?: string | null;
+  resolvedAt?: string | null;
+  resolutionNote?: string | null;
   reporterId: string;
   reporter?: { id: string; fullName: string; email: string };
   images: ImageRecord[];
@@ -52,6 +54,8 @@ export type Availability = 'available' | 'claimed';
 // Admin item state: APPROVED = active, CLOSED = resolved, REMOVED = removed.
 export type ItemState = 'active' | 'resolved' | 'removed';
 export type ItemStatusFilter = 'all' | ItemState;
+export type ItemTypeFilter = 'all' | 'lost' | 'found';
+type ReportRef = { id: string; title: string; reportType: Report['reportType']; status: Report['status'] };
 type PersonRef = { id: string; fullName: string; email: string };
 
 export type AdminItemSummary = {
@@ -61,6 +65,7 @@ export type AdminItemSummary = {
   status: Report['status'];
   state: ItemState | null;
   removedAt: string | null;
+  resolvedAt: string | null;
   eventDate: string;
   createdAt: string;
   claimedAt: string | null;
@@ -93,6 +98,9 @@ export type AdminItemDetail = Report & {
   claimedBy: PersonRef | null;
   removedBy: PersonRef | null;
   statusBeforeRemoval: Report['status'] | null;
+  resolvedBy: PersonRef | null;
+  matchedReport: ReportRef | null;
+  matchedBy: ReportRef[];
   claims: ClaimHistoryEntry[];
 };
 

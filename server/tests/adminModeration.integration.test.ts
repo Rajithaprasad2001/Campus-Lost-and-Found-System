@@ -181,3 +181,95 @@ describe('Issue 1: admin Remove post (soft delete) and Restore', () => {
     expect((await api('/admin/reports/' + randomUUID() + '/remove', admin, 'POST', {})).status).toBe(404);
   });
 });
+
+describe('Issue 2: mark a LOST report as found / returned', () => {
+  it('hides the LOST report from public views, lists it under Resolved, and shows the reporter the new status', async () => {
+    const owner = await createIdentity();
+    const admin = await createIdentity(Role.ADMIN);
+    const lost = await createReport(owner.id, 'LOST');
+    expect(await isPublic(lost)).toBe(true);
+
+    const response = await api(`/admin/reports/${lost.id}/resolve`, admin, 'POST', { note: 'Returned to the owner at the security desk.' });
+    expect(response.status).toBe(200);
+    expect(await isPublic(lost)).toBe(false);
+
+    const row = await prisma.report.findUnique({ where: { id: lost.id } });
+    expect(row).toMatchObject({ status: 'CLOSED', resolvedById: admin.id, resolutionNote: 'Returned to the owner at the security desk.', matchedReportId: null });
+    expect(row!.resolvedAt).toBeInstanceOf(Date);
+
+    const resolved = await (await api(`/admin/items?type=lost&status=resolved&q=${encodeURIComponent(lost.title)}`, admin)).json();
+    expect(resolved.data.items).toHaveLength(1);
+    expect(resolved.data.items[0]).toMatchObject({ id: lost.id, reportType: 'LOST', state: 'resolved' });
+    expect(resolved.data.counts).toMatchObject({ resolved: 1, active: 0 });
+    const foundOnly = await (await api(`/admin/items?type=found&q=${encodeURIComponent(lost.title)}`, admin)).json();
+    expect(foundOnly.data.items).toHaveLength(0);
+
+    const detail = await (await api(`/admin/items/${lost.id}`, admin)).json();
+    expect(detail.data.item).toMatchObject({ state: 'resolved', resolvedBy: { id: admin.id } });
+    expect(detail.data.itemEvents.map((e: { action: string }) => e.action)).toContain('REPORT_RESOLVED');
+
+    // The reporter sees the resolution on My Reports and on the report page.
+    const mine = await (await api('/reports/mine', owner)).json();
+    expect(mine.data.reports.find((r: { id: string }) => r.id === lost.id)).toMatchObject({ status: 'CLOSED', resolutionNote: 'Returned to the owner at the security desk.' });
+    expect((await (await api(`/reports/${lost.id}`, owner)).json()).data.report.resolvedAt).toBeTruthy();
+
+    // Already resolved -> 409.
+    expect((await api(`/admin/reports/${lost.id}/resolve`, admin, 'POST', {})).status).toBe(409);
+  });
+
+  it('links to a FOUND report and closes both when requested, rejecting the FOUND report\'s active claims', async () => {
+    const owner = await createIdentity();
+    const finder = await createIdentity();
+    const claimant = await createIdentity();
+    const admin = await createIdentity(Role.ADMIN);
+    const lost = await createReport(owner.id, 'LOST');
+    const found = await createReport(finder.id, 'FOUND');
+    const claimId = await seedClaim(claimant.id, found.id, 'PENDING');
+
+    const response = await api(`/admin/reports/${lost.id}/resolve`, admin, 'POST', { note: 'Owner identified the bottle.', matchedReportId: found.id, closeMatched: true });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ closedMatched: true, rejectedClaims: 1 });
+
+    expect(await prisma.report.findUnique({ where: { id: lost.id } })).toMatchObject({ status: 'CLOSED', matchedReportId: found.id });
+    expect(await prisma.report.findUnique({ where: { id: found.id } })).toMatchObject({ status: 'CLOSED', matchedReportId: lost.id, resolvedById: admin.id });
+    expect(await prisma.claim.findUnique({ where: { id: claimId } })).toMatchObject({ status: 'REJECTED', rejectionReason: 'Item returned to its owner (matched lost report)' });
+    expect(await isPublic(lost)).toBe(false);
+    expect(await isPublic(found)).toBe(false);
+    const foundEvents = await prisma.auditEvent.findMany({ where: { entityType: 'REPORT', entityId: found.id } });
+    expect(foundEvents.map(e => e.action)).toEqual(['REPORT_RESOLVED']);
+    const detail = await (await api(`/admin/items/${found.id}`, admin)).json();
+    expect(detail.data.item.matchedReport).toMatchObject({ id: lost.id, reportType: 'LOST' });
+  });
+
+  it('links to a FOUND report without closing it when closeMatched is false', async () => {
+    const owner = await createIdentity();
+    const finder = await createIdentity();
+    const admin = await createIdentity(Role.ADMIN);
+    const lost = await createReport(owner.id, 'LOST');
+    const found = await createReport(finder.id, 'FOUND');
+    expect((await api(`/admin/reports/${lost.id}/resolve`, admin, 'POST', { matchedReportId: found.id })).status).toBe(200);
+    expect(await prisma.report.findUnique({ where: { id: lost.id } })).toMatchObject({ status: 'CLOSED', matchedReportId: found.id, resolutionNote: null });
+    expect(await prisma.report.findUnique({ where: { id: found.id } })).toMatchObject({ status: 'APPROVED', matchedReportId: null });
+    expect(await isPublic(found)).toBe(true);
+  });
+
+  it('validates the request and is admin only', async () => {
+    const owner = await createIdentity();
+    const admin = await createIdentity(Role.ADMIN);
+    const found = await createReport(owner.id, 'FOUND');
+    const pendingLost = await createReport(owner.id, 'LOST', 'PENDING_REVIEW');
+    const lost = await createReport(owner.id, 'LOST');
+    const otherLost = await createReport(owner.id, 'LOST');
+    const claimedFound = await createReport(owner.id, 'FOUND');
+    await prisma.report.update({ where: { id: claimedFound.id }, data: { status: 'CLOSED' } });
+
+    expect((await api(`/admin/reports/${found.id}/resolve`, admin, 'POST', {})).status).toBe(409);       // FOUND uses claims
+    expect((await api(`/admin/reports/${pendingLost.id}/resolve`, admin, 'POST', {})).status).toBe(409); // not approved yet
+    expect((await api(`/admin/reports/${lost.id}/resolve`, admin, 'POST', { matchedReportId: otherLost.id })).status).toBe(400); // must be FOUND
+    expect((await api(`/admin/reports/${lost.id}/resolve`, admin, 'POST', { matchedReportId: claimedFound.id, closeMatched: true })).status).toBe(409);
+    expect((await api(`/admin/reports/${lost.id}/resolve`, admin, 'POST', { note: 'x'.repeat(1001) })).status).toBe(400);
+    expect((await api(`/admin/reports/${lost.id}/resolve`, owner, 'POST', {})).status).toBe(403);
+    expect((await api(`/admin/reports/${lost.id}/resolve`, undefined, 'POST', {})).status).toBe(401);
+    expect((await prisma.report.findUnique({ where: { id: lost.id } }))!.status).toBe('APPROVED'); // nothing changed
+  });
+});

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Archive, ChevronRight, History, RefreshCcw, RotateCcw, Trash2 } from 'lucide-react';
-import { apiImage, messageRequest, request, type AdminItemDetail, type AdminItemSummary, type ClaimAuditEvent, type ItemState, type ItemStatusFilter } from '../api';
+import { Archive, CheckCircle2, ChevronRight, History, RefreshCcw, RotateCcw, Trash2 } from 'lucide-react';
+import { apiImage, messageRequest, request, type AdminItemDetail, type AdminItemSummary, type ClaimAuditEvent, type ItemState, type ItemStatusFilter, type ItemTypeFilter } from '../api';
 import { Badge, Banner, PageHeading } from '../components/Layout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { RemovePostDialog } from '../components/RemovePostDialog';
+import { ResolveLostDialog } from '../components/ResolveLostDialog';
 
 type Counts = Record<ItemStatusFilter, number>;
 const statusFilters: Array<[ItemStatusFilter, string]> = [['all', 'All'], ['active', 'Active'], ['resolved', 'Resolved'], ['removed', 'Removed']];
+const typeFilters: Array<[ItemTypeFilter, string]> = [['all', 'Lost & Found'], ['lost', 'Lost'], ['found', 'Found']];
 const when = (value: string | null | undefined) => value ? new Date(value).toLocaleString() : '—';
 const stateLabel: Record<ItemState, string> = { active: 'active', resolved: 'resolved', removed: 'removed' };
 const stateClass: Record<ItemState, string> = { active: 'status-approved', resolved: 'status-closed', removed: 'status-removed' };
@@ -27,12 +29,13 @@ function describeEvent(event: ClaimAuditEvent) {
 // (claimed/resolved or removed), with the item's full history.
 export function AdminItemsPage() {
   const [status, setStatus] = useState<ItemStatusFilter>('all');
+  const [type, setType] = useState<ItemTypeFilter>('all');
   const [items, setItems] = useState<AdminItemSummary[]>([]);
   const [counts, setCounts] = useState<Counts>({ all: 0, active: 0, resolved: 0, removed: 0 });
   const [selected, setSelected] = useState<AdminItemDetail | null>(null);
   const [auditTrail, setAuditTrail] = useState<ClaimAuditEvent[]>([]);
   const [itemEvents, setItemEvents] = useState<ClaimAuditEvent[]>([]);
-  const [dialog, setDialog] = useState<'remove' | 'restore' | null>(null);
+  const [dialog, setDialog] = useState<'remove' | 'restore' | 'resolve' | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -43,7 +46,7 @@ export function AdminItemsPage() {
     setLoading(true);
     setError('');
     try {
-      const data = await request<{ items: AdminItemSummary[]; counts: Counts }>(`/admin/items?status=${status}`);
+      const data = await request<{ items: AdminItemSummary[]; counts: Counts }>(`/admin/items?status=${status}&type=${type}`);
       setItems(data.items);
       setCounts(data.counts);
     } catch (reason) {
@@ -51,7 +54,7 @@ export function AdminItemsPage() {
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, [status, type]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -102,8 +105,11 @@ export function AdminItemsPage() {
     {error && <Banner tone="error">{error}</Banner>}
     {info && <Banner tone="success">{info}</Banner>}
     <div className="admin-items-filters">
+      <div className="uni-tabs" role="tablist" aria-label="Filter by type">
+        {typeFilters.map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={type === value} className={type === value ? 'active' : ''} onClick={() => { setType(value); setSelected(null); }}>{label}</button>)}
+      </div>
       <div className="uni-tabs" role="tablist" aria-label="Filter by status">
-        {statusFilters.map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={status === value} className={status === value ? 'active' : ''} onClick={() => { setStatus(value); setSelected(null); }}>{label} ({counts[value]})</button>)}
+        {statusFilters.map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={status === value} className={status === value ? 'active' : ''} title={value === 'resolved' ? 'Claimed found items and lost items marked as found / returned' : undefined} onClick={() => { setStatus(value); setSelected(null); }}>{label} ({counts[value]})</button>)}
       </div>
     </div>
     <div className="claims-admin-grid">
@@ -121,6 +127,10 @@ export function AdminItemsPage() {
             <div><span className="eyebrow">{selected.reportType} ITEM</span><h2>{selected.title}</h2></div>
             <ItemStateBadge state={selected.state}/>
           </div>
+          {selected.state === 'resolved' && selected.resolvedAt && <Banner tone="success">
+            <strong>{selected.reportType === 'LOST' ? 'Marked as found / returned' : 'Closed (returned to its owner)'}</strong>{selected.resolvedBy ? ` by ${selected.resolvedBy.fullName}` : ''} on {when(selected.resolvedAt)}{selected.resolutionNote ? ` — “${selected.resolutionNote}”` : ''}.
+          </Banner>}
+          {(selected.matchedReport || selected.matchedBy.length > 0) && <p className="claim-note">Matched with: {[...(selected.matchedReport ? [selected.matchedReport] : []), ...selected.matchedBy.filter(r => r.id !== selected.matchedReport?.id)].map(r => <button key={r.id} type="button" className="link-button" onClick={() => void selectItem(r.id)}>{r.reportType.toLowerCase()} · {r.title}</button>)}</p>}
           {selected.state === 'removed' && <Banner tone="error">
             <strong>Removed</strong>{selected.removedBy ? ` by ${selected.removedBy.fullName}` : ''} on {when(selected.removedAt)}{selected.removalReason ? ` — “${selected.removalReason}”` : ''}. Hidden from the public site.
           </Banner>}
@@ -136,6 +146,7 @@ export function AdminItemsPage() {
           {selected.images.length > 0 && <div className="photo-grid">{selected.images.map(image => <a key={image.id} href={apiImage(selected.id, image.id)} target="_blank" rel="noreferrer"><img alt={`Item photograph ${image.id}`} src={apiImage(selected.id, image.id)}/></a>)}</div>}
 
           <div className="claim-admin-actions">
+            {selected.reportType === 'LOST' && selected.state === 'active' && <button type="button" className="button" disabled={busy} onClick={() => setDialog('resolve')}><CheckCircle2 size={17}/> Mark as found / returned</button>}
             {selected.state === 'removed'
               ? <button type="button" className="button" disabled={busy} onClick={() => setDialog('restore')}><RotateCcw size={17}/> Restore post</button>
               : <button type="button" className="button button-danger" disabled={busy || hasApprovedClaim} title={hasApprovedClaim ? 'Items with an approved claim cannot be removed.' : undefined} onClick={() => setDialog('remove')}><Trash2 size={17}/> Remove post</button>}
@@ -146,7 +157,7 @@ export function AdminItemsPage() {
             {itemEvents.map(event => <li key={event.id}>{describeEvent(event)}</li>)}
           </ul>}
 
-          <h3 className="claim-history-title">Claim history ({selected.claims.length})</h3>
+          {selected.reportType === 'FOUND' && <><h3 className="claim-history-title">Claim history ({selected.claims.length})</h3>
           {selected.claims.length === 0 ? <p className="claim-note">No claims have been submitted for this item.</p> : <ol className="claim-history-list">
             {selected.claims.map(claim => <li key={claim.id} className={`claim-history-entry ${claim.id === selected.approvedClaimId ? 'claim-history-winner' : ''}`}>
               <div className="claim-history-row"><strong>{claim.claimant.fullName}</strong><Badge status={claim.status}/></div>
@@ -162,11 +173,12 @@ export function AdminItemsPage() {
                 {auditTrail.filter(event => event.entityId === claim.id).map(event => <li key={event.id}>{describeEvent(event)}</li>)}
               </ul>
             </li>)}
-          </ol>}
+          </ol>}</>}
         </>}
       </aside>
     </div>
 
+    {selected && dialog === 'resolve' && <ResolveLostDialog reportId={selected.id} title={selected.title} onCancel={() => setDialog(null)} onDone={message => void afterAction(message)} onError={message => { setError(message); setDialog(null); }}/>}
     {selected && dialog === 'remove' && <RemovePostDialog reportId={selected.id} title={selected.title} activeClaims={activeClaims} onCancel={() => setDialog(null)} onDone={message => void afterAction(message)} onError={message => { setError(message); setDialog(null); }}/>}
     {selected && dialog === 'restore' && <ConfirmDialog title="Restore this post?" confirmLabel="Restore post" busy={busy} onCancel={() => setDialog(null)} onConfirm={() => void restore()}>
       <p>Restore <strong>{selected.title}</strong> to <strong>{(selected.statusBeforeRemoval ?? 'PENDING_REVIEW').replace(/_/g, ' ').toLowerCase()}</strong>? {selected.statusBeforeRemoval === 'APPROVED' ? 'It will be visible on the public site again.' : ''}</p>
