@@ -209,7 +209,7 @@ describe('Sprint 2 claim workflow integration', () => {
     const competingBody = await competingMine.json();
     const rejected = competingBody.data.claims.find((claim: { id: string }) => claim.id === competitorClaimId);
     expect(rejected.status).toBe('REJECTED');
-    expect(rejected.rejectionReason).toContain('Another claimant was approved');
+    expect(rejected.rejectionReason).toBe('Item already claimed by another user.');
   });
 
   it('rejects claims for LOST reports and reports that are not yet approved', async () => {
@@ -254,8 +254,9 @@ describe('Sprint 2 claim workflow integration', () => {
     });
     const claimId = (await submission.json()).data.claim.id as string;
 
-    const noReason = await api(`/admin/claims/${claimId}/reject`, admin, 'POST', {});
-    expect(noReason.status).toBe(400);
+    // The reason is optional (Requirement 3) but still validated: over-long reasons are refused.
+    const invalidReason = await api(`/admin/claims/${claimId}/reject`, admin, 'POST', { reason: 'x'.repeat(501) });
+    expect(invalidReason.status).toBe(400);
 
     const rejection = await api(`/admin/claims/${claimId}/reject`, admin, 'POST', {
       reason: 'The identifying features do not match the private details recorded for this item.'

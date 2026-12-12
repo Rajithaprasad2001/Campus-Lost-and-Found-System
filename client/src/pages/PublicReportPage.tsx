@@ -10,7 +10,7 @@ type PublicReport = {
   title: string;
   publicDescription: string;
   reportType: 'LOST' | 'FOUND';
-  status: 'APPROVED';
+  status: 'APPROVED' | 'CLOSED';
   eventDate: string;
   category: { id: number; name: string };
   location: { id: number; name: string };
@@ -59,7 +59,9 @@ export function PublicReportPage() {
           <p>Secret identifying details and personal contact information are never displayed in public reports.</p>
           {report.reportType === 'FOUND' ? <>
             <p>If this is your item, submit private identifying information for authorized staff to review. Submitting a claim does not automatically verify ownership or release contact details.</p>
-            {user?.role === 'ADMIN'
+            {report.status !== 'APPROVED'
+              ? <button type="button" className="button button-block" disabled>Item already claimed</button>
+              : user?.role === 'ADMIN'
               ? <p>Administrator accounts cannot submit ownership claims.</p>
               : <Link className="button button-block" to={user ? `/items/${report.id}/claim` : '/login'}>
                   {user ? 'Claim this found item' : 'Sign in to claim this item'}

@@ -36,7 +36,7 @@ export function checkOrigin(req:Request,_res:Response,next:NextFunction) {
 }
 export function errorHandler(err:unknown,_req:Request,res:Response,_next:NextFunction) {
   if (err instanceof multer.MulterError) return res.status(400).json({success:false,message:err.code==='LIMIT_FILE_SIZE'?'Image exceeds 5 MB.':'Invalid image upload.'});
-  if (err instanceof ApiError) return res.status(err.status).json({success:false,message:err.message});
+  if (err instanceof ApiError) return res.status(err.status).json({success:false,message:err.message,...(err.code?{code:err.code}:{})});
   if (typeof err === 'object' && err !== null && 'name' in err && err.name === 'ZodError') return res.status(400).json({success:false,message:'Please check your form data.',details:err});
   if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2003') return res.status(400).json({success:false,message:'Selected category or location does not exist.'});
   if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2002') return res.status(409).json({success:false,message:'A record with these details already exists.'});

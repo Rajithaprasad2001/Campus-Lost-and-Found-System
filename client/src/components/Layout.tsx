@@ -1,5 +1,5 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { LogOut, Menu, ShieldCheck, X, Home, LayoutDashboard, UserCircle2, ChevronDown, PlusCircle, LockKeyhole, ClipboardCheck } from 'lucide-react';
+import { LogOut, Menu, ShieldCheck, X, Home, LayoutDashboard, UserCircle2, ChevronDown, PlusCircle, LockKeyhole, ClipboardCheck, Archive } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useAuth } from '../context/AuthContext';
 
@@ -19,6 +19,7 @@ export function Layout({ children }: { children: ReactNode }) {
     {user?.role === 'ADMIN' && <>
       <NavLink to="/admin" onClick={() => setMenu(false)}><ShieldCheck size={15}/> Security Office</NavLink>
       <NavLink to="/admin/claims" onClick={() => setMenu(false)}><ClipboardCheck size={15}/> Claims Queue</NavLink>
+      <NavLink to="/admin/items" onClick={() => setMenu(false)}><Archive size={15}/> Items</NavLink>
     </>}
   </>;
 

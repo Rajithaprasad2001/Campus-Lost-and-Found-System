@@ -8,6 +8,7 @@ import { PublicReportPage } from './pages/PublicReportPage';
 import { ClaimFormPage } from './pages/ClaimFormPage';
 import { MyClaimsPage } from './pages/MyClaimsPage';
 import { AdminClaimsPage } from './pages/AdminClaimsPage';
+import { AdminItemsPage } from './pages/AdminItemsPage';
 import { LoginPage, RegisterPage, VerifyPage } from './pages/AuthPages';
 import { ReportsPage } from './pages/ReportsPage';
 import { ReportFormPage } from './pages/ReportFormPage';
@@ -39,6 +40,7 @@ function App() {
     <Route path="/reports/:id/edit" element={<Protected><ReportFormPage/></Protected>}/>
     <Route path="/claims" element={<Protected><MyClaimsPage/></Protected>}/>
     <Route path="/admin/claims" element={<Protected admin><AdminClaimsPage/></Protected>}/>
+    <Route path="/admin/items" element={<Protected admin><AdminItemsPage/></Protected>}/>
     <Route path="/profile" element={<Protected><ProfilePage/></Protected>}/>
     <Route path="/admin" element={<Protected admin><AdminPage/></Protected>}/>
     <Route path="*" element={<Navigate to="/" replace/>}/>

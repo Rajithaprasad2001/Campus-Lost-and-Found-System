@@ -8,6 +8,8 @@ A complete **Sprint 1 academic MVP** for the University of Ruhuna Campus Lost & 
 - **Security:** verified university email registration, bcrypt password hashes, HttpOnly authentication cookie, backend RBAC, protected photo storage, audit events.
 - **Admin:** pending report queue, full moderation review, approve/reject with rejection reasons.
 
+> **No Node.js installed?** Run the whole app with Docker: `docker compose -f docker-compose.local.yml up --build`, then open http://localhost:8088. See [docs/LOCAL_DOCKER.md](docs/LOCAL_DOCKER.md).
+
 > **Figma note:** The supplied Figma project URL was not accessible as design frames in this session. The UI implements a polished brown/cream theme inspired by the project title, **not** a pixel-perfect Figma reproduction. Colors, spacing and illustrations can be changed in `client/src/styles.css` after comparing with the Figma frames.
 
 ## 1. What Sprint 1 includes
