@@ -46,6 +46,8 @@ model User {
   moderationReviews  ModerationReview[]       @relation("Reviewer")
   verificationTokens EmailVerificationToken[]
   auditEvents        AuditEvent[]
+  claimedReports     Report[]                 @relation("ClaimedBy")
+  decidedClaims      Claim[]                  @relation("ClaimDecider")
 
   @@index([role])
 }
@@ -84,6 +86,10 @@ model Report {
   eventDate         DateTime              @db.Date
   status            ReportStatus          @default(PENDING_REVIEW)
   lastReviewReason  String?               @db.Text
+  // Item availability reuses `status`: APPROVED = available, CLOSED = claimed.
+  claimedById       String?
+  claimedAt         DateTime?
+  approvedClaimId   String?               @unique
   createdAt         DateTime              @default(now())
   updatedAt         DateTime              @updatedAt
   reporter          User                  @relation("Reporter", fields: [reporterId], references: [id])
@@ -91,8 +97,10 @@ model Report {
   location          CampusLocation        @relation(fields: [locationId], references: [id])
   privateDetails    PrivateReportDetails?
   images            ReportImage[]
-  claims            Claim[]
+  claims            Claim[]               @relation("ReportClaims")
   reviews           ModerationReview[]
+  claimedBy         User?                 @relation("ClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
+  approvedClaim     Claim?                @relation("ApprovedClaim", fields: [approvedClaimId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([reporterId, createdAt])
@@ -154,10 +162,14 @@ model Claim {
   verificationNote  String?     @db.Text
   verifiedAt        DateTime?
   approvedAt        DateTime?
+  decidedById       String?
+  decidedAt         DateTime?
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
-  report            Report      @relation(fields: [reportId], references: [id], onDelete: Restrict)
+  report            Report      @relation("ReportClaims", fields: [reportId], references: [id], onDelete: Restrict)
   claimant          User        @relation("Claimant", fields: [claimantId], references: [id], onDelete: Restrict)
+  decidedBy         User?       @relation("ClaimDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  approvedForReport Report?     @relation("ApprovedClaim")
 
   @@index([reportId, status])
   @@index([claimantId, createdAt])

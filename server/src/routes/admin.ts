@@ -11,6 +11,7 @@ import {
   rejectClaimSchema,
   verifyClaimSchema
 } from '../services/claimRules.js';
+import { adminItemsWhere, availabilityFilterSchema, toAvailability } from '../services/itemAvailability.js';
 
 export const adminRouter = Router();
 adminRouter.use(requireAuth, requireAdmin);
@@ -72,6 +73,92 @@ adminRouter.post('/reports/:id/reject', async (req, res, next) => {
     const { reason } = z.object({ reason: z.string().trim().min(5).max(500) }).parse(req.body);
     await decideReport(req.params.id, req.user!.id, 'REJECTED', reason);
     res.json({ success: true, message: 'Report rejected with reason.' });
+  } catch (error) { next(error); }
+});
+
+// Requirement 1: administrators still see claimed (soft-hidden) found items.
+// availability=all|available|claimed maps to Report.status APPROVED / CLOSED.
+const itemsQuerySchema = z.object({
+  availability: availabilityFilterSchema,
+  q: z.string().trim().max(100).optional()
+});
+
+adminRouter.get('/items', async (req, res, next) => {
+  try {
+    const { availability, q } = itemsQuerySchema.parse(req.query);
+    const search = q ? { OR: [
+      { title: { contains: q, mode: 'insensitive' as const } },
+      { publicDescription: { contains: q, mode: 'insensitive' as const } }
+    ] } : {};
+    const [items, availableCount, claimedCount] = await Promise.all([
+      prisma.report.findMany({
+        where: { ...adminItemsWhere(availability), ...search },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          eventDate: true,
+          createdAt: true,
+          claimedAt: true,
+          approvedClaimId: true,
+          category: { select: { id: true, name: true } },
+          location: { select: { id: true, name: true } },
+          claimedBy: { select: { id: true, fullName: true, email: true } },
+          _count: { select: { claims: true, images: true } }
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 200
+      }),
+      prisma.report.count({ where: { ...adminItemsWhere('available'), ...search } }),
+      prisma.report.count({ where: { ...adminItemsWhere('claimed'), ...search } })
+    ]);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      success: true,
+      data: {
+        items: items.map(item => ({ ...item, availability: toAvailability(item.status) })),
+        counts: { all: availableCount + claimedCount, available: availableCount, claimed: claimedCount }
+      }
+    });
+  } catch (error) { next(error); }
+});
+
+// Requirement 1: item detail with the full claim history (every claim, its
+// status, who decided it and when) plus the claim audit trail.
+adminRouter.get('/items/:id', async (req, res, next) => {
+  try {
+    const item = await prisma.report.findFirst({
+      where: { id: req.params.id, reportType: 'FOUND' },
+      include: {
+        ...reportInclude,
+        claimedBy: { select: { id: true, fullName: true, email: true } },
+        claims: {
+          select: {
+            id: true,
+            status: true,
+            ownershipEvidence: true,
+            rejectionReason: true,
+            verificationNote: true,
+            verifiedAt: true,
+            approvedAt: true,
+            decidedAt: true,
+            createdAt: true,
+            updatedAt: true,
+            claimant: { select: { id: true, fullName: true, email: true } },
+            decidedBy: { select: { id: true, fullName: true, email: true } }
+          },
+          orderBy: { createdAt: 'asc' }
+        }
+      }
+    });
+    if (!item) throw new ApiError(404, 'Found item not found.');
+    const auditTrail = item.claims.length ? await prisma.auditEvent.findMany({
+      where: { entityType: 'CLAIM', entityId: { in: item.claims.map(claim => claim.id) } },
+      select: { id: true, action: true, entityId: true, occurredAt: true, actor: { select: { id: true, fullName: true, role: true } } },
+      orderBy: { occurredAt: 'asc' }
+    }) : [];
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ success: true, data: { item: { ...item, availability: toAvailability(item.status) }, auditTrail } });
   } catch (error) { next(error); }
 });
 
@@ -195,7 +282,7 @@ adminRouter.post('/claims/:id/approve', async (req, res, next) => {
 
       const claim = await tx.claim.findUnique({
         where: { id: req.params.id },
-        select: { id: true, reportId: true, status: true, report: { select: { status: true, reportType: true } } }
+        select: { id: true, reportId: true, claimantId: true, status: true, report: { select: { status: true, reportType: true } } }
       });
       if (!claim) throw new ApiError(404, 'Claim not found.');
       assertClaimCanBeApproved(claim.status);
@@ -203,15 +290,19 @@ adminRouter.post('/claims/:id/approve', async (req, res, next) => {
         throw new ApiError(409, 'The found-item report is no longer available for approval.');
       }
 
+      const decidedAt = new Date();
+      const adminId = req.user!.id;
+      // Requirement 1: soft-hide the item (status CLOSED = claimed) in the same
+      // transaction as the approval. The report row is never deleted.
       const closedReport = await tx.report.updateMany({
         where: { id: claim.reportId, status: 'APPROVED', reportType: 'FOUND' },
-        data: { status: 'CLOSED' }
+        data: { status: 'CLOSED', claimedById: claim.claimantId, claimedAt: decidedAt, approvedClaimId: claim.id }
       });
       if (!closedReport.count) throw new ApiError(409, 'This item has already been closed or claimed.');
 
       const approvedClaim = await tx.claim.updateMany({
         where: { id: claim.id, status: 'VERIFIED' },
-        data: { status: 'APPROVED', approvedAt: new Date(), rejectionReason: null }
+        data: { status: 'APPROVED', approvedAt: decidedAt, rejectionReason: null, decidedById: adminId, decidedAt }
       });
       if (!approvedClaim.count) throw new ApiError(409, 'Claim status changed. Refresh and try again.');
 
@@ -221,7 +312,7 @@ adminRouter.post('/claims/:id/approve', async (req, res, next) => {
           id: { not: claim.id },
           status: { in: ['PENDING', 'VERIFIED'] }
         },
-        data: { status: 'REJECTED', rejectionReason: 'Another claimant was approved for this item.' }
+        data: { status: 'REJECTED', rejectionReason: 'Another claimant was approved for this item.', decidedById: adminId, decidedAt }
       });
 
       await tx.auditEvent.create({
@@ -248,7 +339,7 @@ adminRouter.post('/claims/:id/reject', async (req, res, next) => {
       assertClaimCanBeRejected(current.status);
       const updated = await tx.claim.updateMany({
         where: { id: current.id, status: { in: ['PENDING', 'VERIFIED'] } },
-        data: { status: 'REJECTED', rejectionReason: reason }
+        data: { status: 'REJECTED', rejectionReason: reason, decidedById: req.user!.id, decidedAt: new Date() }
       });
       if (!updated.count) throw new ApiError(409, 'Claim status changed. Refresh and try again.');
       await tx.auditEvent.create({

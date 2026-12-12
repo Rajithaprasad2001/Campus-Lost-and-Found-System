@@ -8,6 +8,7 @@ import { z } from 'zod';
 import path from 'node:path';
 import { prisma } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
+import { publicReportWhere } from '../services/itemAvailability.js';
 
 export const publicReportsRouter = Router();
 
@@ -47,7 +48,7 @@ publicReportsRouter.get('/reports', async (req, res, next) => {
     const { q, reportType, categoryId, locationId } = filtersSchema.parse(req.query);
     const reports = await prisma.report.findMany({
       where: {
-        status: 'APPROVED',
+        ...publicReportWhere,
         ...(reportType ? { reportType } : {}),
         ...(categoryId ? { categoryId } : {}),
         ...(locationId ? { locationId } : {}),
@@ -68,7 +69,7 @@ publicReportsRouter.get('/reports', async (req, res, next) => {
 publicReportsRouter.get('/reports/:id', async (req, res, next) => {
   try {
     const report = await prisma.report.findFirst({
-      where: { id: req.params.id, status: 'APPROVED' },
+      where: { id: req.params.id, ...publicReportWhere },
       select: publicFields
     });
     if (!report) throw new ApiError(404, 'Approved report not found.');
@@ -85,7 +86,7 @@ publicReportsRouter.get('/reports/:id/images/:imageId', async (req, res, next) =
       where: {
         id: req.params.imageId,
         reportId: req.params.id,
-        report: { status: 'APPROVED' }
+        report: publicReportWhere
       },
       select: { storedName: true, mimeType: true }
     });

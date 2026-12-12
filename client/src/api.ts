@@ -46,6 +46,56 @@ export type AdminClaim = Claim & {
   report: Claim['report'] & { privateDetails: { secretAttributes: string | null } | null };
 };
 
+export type Availability = 'available' | 'claimed';
+export type AvailabilityFilter = 'all' | Availability;
+type PersonRef = { id: string; fullName: string; email: string };
+
+export type AdminItemSummary = {
+  id: string;
+  title: string;
+  status: Report['status'];
+  availability: Availability | null;
+  eventDate: string;
+  createdAt: string;
+  claimedAt: string | null;
+  approvedClaimId: string | null;
+  category: Picklist;
+  location: Picklist;
+  claimedBy: PersonRef | null;
+  _count: { claims: number; images: number };
+};
+
+export type ClaimHistoryEntry = {
+  id: string;
+  status: ClaimStatus;
+  ownershipEvidence: string;
+  rejectionReason: string | null;
+  verificationNote: string | null;
+  verifiedAt: string | null;
+  approvedAt: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  claimant: PersonRef;
+  decidedBy: PersonRef | null;
+};
+
+export type AdminItemDetail = Report & {
+  availability: Availability | null;
+  claimedAt: string | null;
+  approvedClaimId: string | null;
+  claimedBy: PersonRef | null;
+  claims: ClaimHistoryEntry[];
+};
+
+export type ClaimAuditEvent = {
+  id: string;
+  action: string;
+  entityId: string;
+  occurredAt: string;
+  actor: { id: string; fullName: string; role: User['role'] };
+};
+
 export type ReportInput = {
   reportType: 'LOST' | 'FOUND';
   title: string;

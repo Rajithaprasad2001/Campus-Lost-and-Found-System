@@ -39,6 +39,19 @@
 .status-rejected { color: #945454; background: #fae9e7; }
 .status-closed { color: #66727b; background: #edf0f2; }
 
+/* Requirement 1: admin found-items view with claim history. */
+.admin-items-tabs { display: inline-flex; flex-wrap: wrap; margin-bottom: 18px; }
+.claim-history-title { font-size: 15px; margin: 22px 0 10px; }
+.claim-history-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.claim-history-entry { padding: 13px 15px; border: 1px solid #eadfdd; border-radius: 11px; background: #fff; font-size: 12px; }
+.claim-history-entry > small { color: #8d7f83; overflow-wrap: anywhere; }
+.claim-history-winner { border-color: #c8ddce; background: #f1f8f3; }
+.claim-history-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.claim-history-entry dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 10px 0 0; }
+.claim-history-entry dt { color: #8d7f83; }
+.claim-history-entry dd { margin: 0; overflow-wrap: anywhere; }
+.claim-audit-list { margin: 8px 0 0; padding-left: 16px; color: #8d7f83; font-size: 11px; }
+
 @media (max-width: 850px) {
   .claims-admin-grid { grid-template-columns: 1fr; }
   .claims-review-panel { min-height: 280px; }
