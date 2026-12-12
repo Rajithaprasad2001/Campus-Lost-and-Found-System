@@ -12,7 +12,8 @@ docker compose -f docker-compose.local.yml up --build        # first run: about 
 |---|---|
 | App URL | http://localhost:8088 (the client and `/api` share one origin) |
 | Demo admin | `admin@engug.ruh.ac.lk` / `LocalAdmin-2026!` (local only) |
-| Student accounts | Register with any `@engug.ruh.ac.lk` address, then get the verification link from the API logs (below) |
+| Student accounts | `student.a@engug.ruh.ac.lk` … `student.e@engug.ruh.ac.lk` / `Student-Local-2026!` (local only, already verified) |
+| New accounts | Register with any `@engug.ruh.ac.lk` address, then get the verification link from the API logs (below) |
 
 ```bash
 # verification links for new accounts
