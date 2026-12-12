@@ -87,7 +87,7 @@ jobs:
         shell: bash
         run: |
           node server/dist/index.js > "$RUNNER_TEMP/api.log" 2>&1 &
-          for attempt in $(seq 1 25); do
+          for _ in $(seq 1 25); do
             if curl -fsS http://127.0.0.1:4000/api/v1/health && curl -fsS http://127.0.0.1:4000/api/v1/health/db; then
               echo; echo "API health checks passed"; exit 0
             fi
@@ -206,7 +206,7 @@ jobs:
       - name: Wait for the new API version
         shell: bash
         run: |
-          for attempt in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             version="$(curl -fsS --max-time 90 "$RENDER_API_URL/api/v1/health" | jq -r '.data.version' || true)"
             if [ "$version" = "$GITHUB_SHA" ]; then echo "API is live with $version"; exit 0; fi
             echo "Waiting for API (current version: ${version:-unreachable})"; sleep 15
