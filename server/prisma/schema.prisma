@@ -1,5 +1,7 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // native: local, Docker and CI. rhel-openssl-3.0.x: the Vercel Functions runtime.
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 datasource db {
@@ -138,6 +140,9 @@ model ReportImage {
   storedName String   @unique
   mimeType   String
   sizeBytes  Int
+  // Image bytes are stored in PostgreSQL (hosting has no persistent disk).
+  // NULL only for legacy rows whose file lives in FILE_UPLOAD_DIR.
+  data       Bytes?
   uploadedAt DateTime @default(now())
   report     Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
 

@@ -7,7 +7,8 @@
 # - api: production API image, run in development mode for local use only:
 #   the session cookie is not marked Secure (plain http), and email verification
 #   links are printed to the logs:  docker compose -f docker-compose.local.yml logs api
-# - Migrations and the seed (categories, locations, demo admin) run on every start.
+# - Migrations and the seeds (categories, locations, demo admin, students A-E)
+#   run on every start.
 #
 # Every value below is a LOCAL-ONLY default. Never reuse them in production.
 # Override any of them with a root .env file (it is git-ignored).
@@ -42,7 +43,8 @@ services:
       FILE_UPLOAD_DIR: /app/uploads
       DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-admin@engug.ruh.ac.lk}
       DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-LocalAdmin-2026!}
-    command: ["sh", "-c", "npx prisma migrate deploy && npx tsx prisma/seed.ts && node dist/index.js"]
+      DEMO_STUDENT_PASSWORD: ${DEMO_STUDENT_PASSWORD:-Student-Local-2026!}
+    command: ["sh", "-c", "npx prisma migrate deploy && npx tsx prisma/seed.ts && npx tsx prisma/seed.local.ts && node dist/index.js"]
     depends_on:
       db:
         condition: service_healthy

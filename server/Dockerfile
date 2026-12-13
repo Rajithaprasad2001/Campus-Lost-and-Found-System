@@ -22,6 +22,8 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/package.json ./package.json
 RUN mkdir -p /app/uploads && chown -R node:node /app
 USER node
-ENV NODE_ENV=production PORT=4000 FILE_UPLOAD_DIR=/app/uploads
+# Git SHA of the build, reported by GET /api/v1/health (set by CI).
+ARG APP_VERSION=dev
+ENV NODE_ENV=production PORT=4000 FILE_UPLOAD_DIR=/app/uploads APP_VERSION=$APP_VERSION
 EXPOSE 4000
 CMD ["node", "dist/index.js"]

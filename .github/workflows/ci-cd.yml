@@ -1,0 +1,186 @@
+name: UniTrace CI/CD
+
+# CI runs on every push and PR to main. Deployment runs only on a push to
+# main, and only after the test job has passed.
+# Production: one Vercel project (static React build + the Express API as a
+# Vercel Function on /api/*) -> Neon PostgreSQL. See DEPLOYMENT.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Lint, test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clfr_ci
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: unitrace_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clfr_ci -d unitrace_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      PORT: '4000'
+      # Throwaway CI-only database; not a secret.
+      DATABASE_URL: postgresql://clfr_ci:ci_only_password@127.0.0.1:5432/unitrace_ci?schema=public
+      JWT_SECRET: ci-only-secret-do-not-use-in-production-at-least-32-characters
+      CLIENT_URL: http://localhost:5173
+      ALLOWED_EMAIL_DOMAINS: engug.ruh.ac.lk,ruh.ac.lk
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Install backend and frontend
+        run: |
+          npm --prefix server ci
+          npm --prefix client ci
+
+      - name: Generate Prisma client
+        working-directory: server
+        run: npx prisma generate
+
+      - name: Lint (TypeScript type check)
+        run: |
+          npm --prefix server run lint
+          npm --prefix client run lint
+
+      - name: Apply migrations to the CI database
+        working-directory: server
+        run: npx prisma migrate deploy
+
+      - name: Test
+        run: npm test
+
+      - name: Build backend and frontend
+        run: npm run build
+
+      - name: Smoke-test the API
+        shell: bash
+        run: |
+          node server/dist/index.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          for _ in $(seq 1 25); do
+            if curl -fsS http://127.0.0.1:4000/api/v1/health && curl -fsS http://127.0.0.1:4000/api/v1/health/db; then
+              echo; echo "API health checks passed"; exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/api.log"; exit 1
+
+  deploy:
+    name: Deploy to production
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.PROD_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      PROD_URL: ${{ vars.PROD_URL }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check deployment configuration
+        shell: bash
+        env:
+          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          missing=0
+          for name in PROD_DATABASE_URL VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID PROD_URL; do
+            if [ -z "${!name}" ]; then echo "::error::Missing secret/variable $name (see DEPLOYMENT.md)"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+
+      # 1. Database first: migrations run BEFORE the new version goes live.
+      #    Migrations are additive, so the currently running version keeps working.
+      #    PROD_DATABASE_URL is Neon's DIRECT (non-pooled) URL; the Vercel runtime uses the pooled one.
+      - name: Apply database migrations (prisma migrate deploy)
+        working-directory: server
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: |
+          npm ci
+          npx prisma migrate deploy
+
+      - name: Seed reference data (idempotent)
+        working-directory: server
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          # Optional; set only to create/reset the first admin, then remove.
+          DEMO_ADMIN_EMAIL: ${{ secrets.DEMO_ADMIN_EMAIL }}
+          DEMO_ADMIN_PASSWORD: ${{ secrets.DEMO_ADMIN_PASSWORD }}
+        run: npm run db:seed
+
+      # 2. App: build this exact commit on the runner (static client + API function) and deploy it.
+      - name: Build for Vercel
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          APP_VERSION: ${{ github.sha }}
+        run: |
+          npx --yes vercel@latest pull --yes --environment=production --token "$VERCEL_TOKEN"
+          npx --yes vercel@latest build --prod --token "$VERCEL_TOKEN"
+
+      - name: Deploy to Vercel (production)
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: npx --yes vercel@latest deploy --prebuilt --prod --token "$VERCEL_TOKEN"
+
+      - name: Smoke-test production
+        shell: bash
+        run: |
+          base="${PROD_URL%/}"
+          curl -fsS -o /dev/null "$base/"
+          for _ in $(seq 1 10); do
+            if curl -fsS --max-time 60 "$base/api/v1/health/db" | tee /dev/stderr | jq -e --arg sha "$GITHUB_SHA" '.data.database == "connected" and .data.version == $sha'; then
+              echo "Production is live with $GITHUB_SHA"; exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::Production did not report database connected with version $GITHUB_SHA. Check Vercel → Deployments → Functions logs."; exit 1

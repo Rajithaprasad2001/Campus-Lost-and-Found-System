@@ -2,7 +2,7 @@ import type {Request, Response, NextFunction} from 'express';
 import { prisma } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
 import { sessionCookie, verifySession } from '../lib/auth.js';
-import { env } from '../lib/env.js';
+import { allowedOrigins, env } from '../lib/env.js';
 import multer from 'multer';
 import type {Role} from '@prisma/client';
 
@@ -31,11 +31,11 @@ export function checkOrigin(req:Request,_res:Response,next:NextFunction) {
   if (['GET','HEAD','OPTIONS'].includes(req.method)) return next();
   const origin = req.get('origin');
   // Origin is automatically sent by browsers for cross-origin writes. Reject untrusted origins.
-  if (origin && origin !== env.CLIENT_URL) return next(new ApiError(403,'Request origin not allowed.'));
+  if (origin && !allowedOrigins.includes(origin)) return next(new ApiError(403,'Request origin not allowed.'));
   next();
 }
 export function errorHandler(err:unknown,_req:Request,res:Response,_next:NextFunction) {
-  if (err instanceof multer.MulterError) return res.status(400).json({success:false,message:err.code==='LIMIT_FILE_SIZE'?'Image exceeds 5 MB.':'Invalid image upload.'});
+  if (err instanceof multer.MulterError) return res.status(400).json({success:false,message:err.code==='LIMIT_FILE_SIZE'?`Image exceeds ${(env.MAX_IMAGE_BYTES/1024/1024).toFixed(1).replace(/\.0$/,'')} MB.`:'Invalid image upload.'});
   if (err instanceof ApiError) return res.status(err.status).json({success:false,message:err.message,...(err.code?{code:err.code}:{})});
   if (typeof err === 'object' && err !== null && 'name' in err && err.name === 'ZodError') return res.status(400).json({success:false,message:'Please check your form data.',details:err});
   if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2003') return res.status(400).json({success:false,message:'Selected category or location does not exist.'});

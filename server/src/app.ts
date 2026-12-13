@@ -4,7 +4,8 @@ import type { RequestHandler } from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
-import { env } from './lib/env.js';
+import { allowedOrigins, appVersion, env } from './lib/env.js';
+import { prisma } from './lib/db.js';
 import { authRouter } from './routes/auth.js';
 import { reportsRouter } from './routes/reports.js';
 import { adminRouter } from './routes/admin.js';
@@ -14,13 +15,29 @@ import { checkOrigin,errorHandler } from './middleware/guards.js';
 
 export const app = express();
 app.disable('x-powered-by');
+// On Vercel set TRUST_PROXY=1 (one proxy hop) so req.ip is the real client IP
+// (rate limiting) and req.secure reflects the original HTTPS.
+if (env.TRUST_PROXY > 0) app.set('trust proxy', env.TRUST_PROXY);
 const helmetFactory = helmet as unknown as () => RequestHandler;
 app.use(helmetFactory());
-app.use(cors({origin:env.CLIENT_URL,credentials:true}));
+app.use(cors({origin:(origin,callback)=>callback(null,!origin||allowedOrigins.includes(origin)),credentials:true}));
 app.use(express.json({limit:'1mb'}));
 app.use(cookieParser());
 app.use(checkOrigin);
-app.get('/api/v1/health',(_req,res)=>res.json({success:true,data:{service:'clfr-sprint1',status:'ok'}}));
+// Liveness: no database access, so platform health checks don't keep the
+// scale-to-zero database awake. /api/health is an alias.
+const liveness: RequestHandler = (_req,res)=>res.json({success:true,data:{service:'clfr-sprint1',status:'ok',version:appVersion}});
+app.get('/api/v1/health',liveness);
+app.get('/api/health',liveness);
+// Readiness: confirms the database connection (used after deployments).
+app.get('/api/v1/health/db',async(_req,res)=>{
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({success:true,data:{status:'ok',database:'connected',version:appVersion}});
+  } catch {
+    res.status(503).json({success:false,message:'Database unavailable.',data:{status:'degraded',database:'unreachable',version:appVersion}});
+  }
+});
 app.use('/api/v1/public', publicReportsRouter);
 app.use('/api/v1/auth',rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-7',legacyHeaders:false}),authRouter);
 app.use('/api/v1/reports',reportsRouter);

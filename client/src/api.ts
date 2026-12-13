@@ -157,7 +157,9 @@ type ApiResponse<T> = {
   data: T;
   details?: { issues?: Array<{ path: (string | number)[]; message: string }> };
 };
-const base = '/api/v1';
+// Same-origin by default: in production Vercel rewrites /api/* to the backend,
+// in development Vite proxies /api to localhost:4000. Override with VITE_API_BASE_URL.
+const base = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
 
 export const ITEM_ALREADY_CLAIMED = 'ITEM_ALREADY_CLAIMED';
 // Error thrown by request(); `code` carries the API's machine-readable reason, if any.
@@ -199,4 +201,8 @@ export async function messageRequest(path: string, init: RequestInit = {}) {
 
 export function apiImage(reportId: string, imageId: string) {
   return `${base}/reports/${reportId}/images/${imageId}`;
+}
+
+export function publicImage(reportId: string, imageId: string) {
+  return `${base}/public/reports/${reportId}/images/${imageId}`;
 }
