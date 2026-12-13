@@ -23,6 +23,10 @@ const deliveryFailed = (accountCreated: boolean) => new ApiError(502, accountCre
   ? 'We could not send the verification email. Please try again in a few minutes.'
   : 'We could not send the verification email, so your account was not created. Please try again in a few minutes.', EMAIL_DELIVERY_FAILED);
 
+// Without an email provider (local development only), sendVerification prints the link
+// to the backend terminal instead of sending it; only then does the UI mention that.
+const printsDevLink = () => emailProvider === 'none' && env.NODE_ENV !== 'production';
+
 async function sendVerification(userId:string,email:string):Promise<void> {
   const token = crypto.randomBytes(32).toString('hex');
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
@@ -32,7 +36,7 @@ async function sendVerification(userId:string,email:string):Promise<void> {
   const url = `${env.CLIENT_URL}/verify?token=${token}`;
   try {
     if (emailProvider === 'none') {
-      if (env.NODE_ENV === 'production') throw deliveryUnavailable();
+      if (!printsDevLink()) throw deliveryUnavailable();
       console.log(`\n[DEV ONLY] Verification link for ${email}:\n${url}\n`);
     } else {
       await sendEmail({to:email,subject:'Verify your Campus Lost & Found email',text:`Open this link to verify your account (valid for 30 minutes):\n${url}`});
@@ -61,7 +65,7 @@ authRouter.post('/register',async(req,res,next)=>{
       await prisma.user.delete({where:{id:user.id}});
       throw e instanceof EmailDeliveryError ? deliveryFailed(false) : e;
     }
-    res.status(201).json({success:true,message:'Account created. Check your university email for verification. In local development, the verification link is printed in the backend terminal.'});
+    res.status(201).json({success:true,message:`Account created. Check your university email for verification.${printsDevLink() ? ' In local development, the verification link is printed in the backend terminal.' : ''}`});
   } catch(e) {next(e);}
 });
 

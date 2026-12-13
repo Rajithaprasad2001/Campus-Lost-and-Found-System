@@ -63,6 +63,10 @@ describe('registration with the Brevo provider', () => {
     const email = newEmail();
     const response = await register(email);
     expect(response.status).toBe(201);
+    // The local-development hint only applies when the link is printed instead of sent.
+    const { message } = await response.json() as { message: string };
+    expect(message).toMatch(/^Account created\. Check your university email/);
+    expect(message).not.toMatch(/backend terminal/);
 
     expect(brevo).toHaveBeenCalledTimes(1);
     const [, init] = brevo.mock.calls[0];
