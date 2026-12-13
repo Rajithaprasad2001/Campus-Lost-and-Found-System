@@ -176,11 +176,12 @@ jobs:
         shell: bash
         run: |
           base="${PROD_URL%/}"
-          curl -fsS -o /dev/null "$base/"
-          for _ in $(seq 1 10); do
-            if curl -fsS --max-time 60 "$base/api/v1/health/db" | tee /dev/stderr | jq -e --arg sha "$GITHUB_SHA" '.data.database == "connected" and .data.version == $sha'; then
+          # The production alias can take a few seconds to reach every edge, so retry both checks.
+          for _ in $(seq 1 12); do
+            if curl -fsS -o /dev/null --max-time 30 "$base/" \
+              && curl -fsS --max-time 60 "$base/api/v1/health/db" | tee /dev/stderr | jq -e --arg sha "$GITHUB_SHA" '.data.database == "connected" and .data.version == $sha'; then
               echo "Production is live with $GITHUB_SHA"; exit 0
             fi
-            sleep 6
+            sleep 10
           done
           echo "::error::Production did not report database connected with version $GITHUB_SHA. Check Vercel → Deployments → Functions logs."; exit 1
