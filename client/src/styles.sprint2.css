@@ -102,3 +102,5 @@
   .claim-admin-actions .button { width: 100%; justify-content: center; }
   .claim-meta-row { flex-direction: column; gap: 8px; }
 }
+.resend-verification { display: grid; gap: 10px; margin: 4px 0 14px; }
+.resend-verification .link-button:disabled { opacity: .6; cursor: default; }

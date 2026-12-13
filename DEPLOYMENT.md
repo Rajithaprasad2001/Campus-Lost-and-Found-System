@@ -32,6 +32,8 @@ Neon PostgreSQL 16 (free plan; also stores uploaded images)
 | Render (free) | Sleeps after 15 minutes without traffic. The first request afterwards takes about 1 minute, which Vercel waits for (proxy timeout 120 seconds). Render may also restart the service at any time. |
 | Neon (free) | Scales to zero after 5 minutes idle and wakes automatically. 1 GB storage and 100 compute-hours a month. The database doesn't expire. |
 | Vercel (Hobby) | For personal or non-commercial use. If usage caps are exceeded, the feature is paused for 30 days. |
+| Render (free): **SMTP blocked** | Free web services can't open outbound connections on SMTP ports **25, 465 and 587** (since September 2025). Gmail or any other SMTP server can't be used from Render Free, so production sends email through the **Brevo HTTPS API** (port 443) instead. |
+| Brevo (free) | 300 emails a day, shared by every email the account sends. Registration and "resend verification" are the only emails this app sends; resend is limited to one per account per minute. |
 
 ## Environment variables
 
@@ -46,10 +48,27 @@ Neon PostgreSQL 16 (free plan; also stores uploaded images)
 | `TRUST_PROXY` | `2` |
 | `MAX_IMAGE_BYTES` | `1048576` |
 | `IMAGE_STORAGE_BUDGET_MB` | `500` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Your SMTP provider. **Required:** in production, registration returns 503 without SMTP. `SMTP_PASS` is a secret. |
+| `EMAIL_PROVIDER` | `brevo`. **Required:** without an email provider, registration returns 503 in production. |
+| `BREVO_API_KEY` | Brevo API key (secret, starts with `xkeysib-`). See "Brevo" below. |
+| `EMAIL_FROM_ADDRESS` | The sender address you verified in Brevo |
+| `EMAIL_FROM_NAME` | `Campus Lost and Found` (optional; this is the default) |
+| `EMAIL_TIMEOUT_MS` | Optional, default `10000`. How long to wait for Brevo before registration fails with 502. |
 | `CORS_ORIGINS` | Leave empty unless you add a custom domain (then list it, comma-separated) |
 
-Render sets `PORT` itself, and the image sets `APP_VERSION`.
+Render sets `PORT` itself, and the image sets `APP_VERSION`. Don't set any `SMTP_*` variable on Render: SMTP ports are blocked on the free plan. `SMTP_*` is only for local or self-hosted setups.
+
+The server refuses to start when `EMAIL_PROVIDER=brevo` is set without `BREVO_API_KEY` or `EMAIL_FROM_ADDRESS`, so a missing value shows up as a failed deploy in Render's logs, not as broken registrations later.
+
+### Brevo (verification email)
+Registration sends a verification link. If Brevo rejects the message or doesn't answer within `EMAIL_TIMEOUT_MS`, the API returns **502** with the code `EMAIL_DELIVERY_FAILED`, and the new account is deleted again, so the student can simply retry. "Resend verification email" (login page, registration page and expired-link page) sends a fresh link at most once a minute per account. Failures are logged as `[email] brevo rejected the message: status=… code=…`; the API key, recipient and message body are never logged.
+
+1. **Create a free account** at https://www.brevo.com (no card needed).
+2. **Add and verify the sender:** Brevo → **Senders, Domains & Dedicated IPs → Senders → Add a sender**. Enter the name and address to send from, then open the confirmation email and enter the code. This address is `EMAIL_FROM_ADDRESS`.
+   - **Best: an address on a domain you control**, and authenticate that domain in Brevo (**Domains → Add a domain**, then add the DNS records Brevo shows: Brevo code, DKIM, DMARC). Authenticated mail is much less likely to land in spam.
+   - **A Gmail address works, with a catch:** free webmail domains can't be authenticated, so Brevo rewrites the visible sender to one of its own domains (such as `@brevosend.com`). Mail still arrives, but more often in spam. Tell students to check their spam folder.
+3. **Create an API key:** Brevo → **SMTP & API → API keys → Generate a new API key**. Copy it once into Render's `BREVO_API_KEY` (it isn't shown again). Never commit it or paste it into an issue or PR.
+4. **Allow Render's IP addresses:** Brevo can block API calls from IP addresses it hasn't seen before (**Settings → Security → Authorised IPs**). Render's outbound IPs aren't fixed per service, so either add your Render region's outbound IP ranges (Render → service → **Connect → Outbound**) as authorised ranges, or turn off IP blocking for API keys on that page. If you skip this, sends fail with `code=unauthorized` in Render's logs.
+5. **Test:** after the first deploy, register with a real university address, then check Brevo → **Transactional → Logs** for the message.
 
 ### Vercel project
 **The project already exists.** It is called `campus-lost-and-found-system`, in the Vercel team `abcd-e029`, and is connected to this repo through Vercel for GitHub. Do **not** import the repo again. Ask the owner of that project to do the following. Changing these settings needs the Owner (or a Member) role on the team.
@@ -111,6 +130,11 @@ Local development needs none of these. See `server/.env.example`, `client/.env.e
 - **The first request is slow:** Render was asleep. Wait up to a minute.
 - **Login works but every write returns 403 "Request origin not allowed":** `CLIENT_URL` on Render doesn't exactly match the URL in the browser.
 - **Everyone gets "Too many requests" together:** the proxy hop count is wrong. Try `TRUST_PROXY=1`, then redeploy.
-- **Registration returns 503:** the SMTP variables are missing on Render.
+- **Registration returns 503:** no email provider is set on Render. Set `EMAIL_PROVIDER=brevo` and the Brevo variables.
+- **Registration returns 502 "could not send the verification email":** Brevo refused or timed out. Render's logs show `[email] brevo …` with the HTTP status and Brevo's error code:
+  - `status=401 code=unauthorized`: wrong API key, or Render's IP isn't authorised in Brevo (step 4 above).
+  - `status=400`: the sender isn't verified in Brevo, or `EMAIL_FROM_ADDRESS` doesn't match it.
+  - `timeout`: Brevo didn't answer in time; retry, or check https://status.brevo.com.
+- **Verification emails go to spam:** use a sender on your own authenticated domain (Brevo step 2).
 - **The deploy job fails at "Check deployment configuration":** a secret or variable from the tables above is missing.
 - **Uploads return 507:** the image budget is used up. Raise `IMAGE_STORAGE_BUDGET_MB` carefully (Neon free is 1 GB in total).
