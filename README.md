@@ -100,7 +100,7 @@ Open `server/.env` and set:
 
 In local development, the backend prints a **single-use verification URL** to the terminal after registration. Open that link to verify the account. This makes Sprint 1 testable without an SMTP account.
 
-For production, set `EMAIL_PROVIDER=brevo` with `BREVO_API_KEY` and `EMAIL_FROM_ADDRESS` (see `DEPLOYMENT.md`; Render Free blocks SMTP ports). Self-hosted setups can use `EMAIL_PROVIDER=smtp` with the `SMTP_*` settings instead. Without an email provider, registration is disabled in production. Production email delivery, deployment hardening and external university identity-provider integration must be reviewed before real-world use.
+For production, set `EMAIL_PROVIDER=brevo` with `BREVO_API_KEY` and `EMAIL_FROM_ADDRESS` (see `DEPLOYMENT.md`). Self-hosted setups can use `EMAIL_PROVIDER=smtp` with the `SMTP_*` settings instead. Without an email provider, registration is disabled in production. Production email delivery, deployment hardening and external university identity-provider integration must be reviewed before real-world use.
 
 ## 6. Create database tables and demo data
 

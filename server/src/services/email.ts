@@ -2,8 +2,8 @@ import nodemailer from 'nodemailer';
 import { emailProvider, env } from '../lib/env.js';
 
 /**
- * Outgoing email. Production uses the Brevo HTTPS API, because Render Free blocks
- * outbound SMTP (ports 25/465/587). Local development and tests keep the SMTP path,
+ * Outgoing email. Production uses the Brevo HTTPS API (many free hosts block
+ * outbound SMTP ports 25/465/587). Local development and tests keep the SMTP path,
  * or no provider at all (the verification link is then printed to the terminal).
  *
  * Failures are logged with the provider, HTTP status and provider error code only:
