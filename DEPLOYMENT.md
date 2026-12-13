@@ -70,6 +70,23 @@ Registration sends a verification link. If Brevo rejects the message or doesn't 
 4. **Allow Render's IP addresses:** Brevo can block API calls from IP addresses it hasn't seen before (**Settings → Security → Authorised IPs**). Render's outbound IPs aren't fixed per service, so either add your Render region's outbound IP ranges (Render → service → **Connect → Outbound**) as authorised ranges, or turn off IP blocking for API keys on that page. If you skip this, sends fail with `code=unauthorized` in Render's logs.
 5. **Test:** after the first deploy, register with a real university address, then check Brevo → **Transactional → Logs** for the message.
 
+A restricted key is enough: **Transactional emails: All** (sending) and **Account: Read** (only used for the manual check below). No other permissions are needed.
+
+#### Brevo API key expiry and rotation
+A Brevo API key stops working in two cases:
+- **On its expiry date**, if one was set when it was created. Note the date in your calendar a few weeks ahead.
+- **After 90 days without any API call.** This app only calls Brevo when someone registers or asks for a new link, so a quiet period such as a semester break can be enough to expire the key.
+
+When the key stops working, registration fails with 502 and Render's logs show `[email] brevo rejected the message: status=401 code=unauthorized`.
+
+To rotate the key (no code change or GitHub change; the key only lives on Render):
+1. Brevo → **Settings → SMTP & API → API Keys & MCP → Generate a new API key**, with the same restrictions (Transactional emails: All, Account: Read). Copy it into your password manager.
+2. Render → service → **Environment** → edit `BREVO_API_KEY` → paste the new key → **Save and deploy**. Render restarts the running image with the new value. The image is unchanged, because CI keeps `latest` on the last deployed commit.
+3. Check it: register a test account, or use "Resend verification email" on an unverified one, then look for the message in Brevo → **Transactional → Logs**.
+4. Delete the old key in Brevo (**API Keys & MCP** → the old key → **Delete**).
+
+To check a key from your own machine without printing it, load it with `read -rsp "Brevo API key: " BREVO_API_KEY && export BREVO_API_KEY`, then call `GET https://api.brevo.com/v3/account` with the `api-key` header taken from that variable. HTTP 200 means the key works.
+
 ### Vercel project
 **The project already exists.** It is called `campus-lost-and-found-system`, in the Vercel team `abcd-e029`, and is connected to this repo through Vercel for GitHub. Do **not** import the repo again. Ask the owner of that project to do the following. Changing these settings needs the Owner (or a Member) role on the team.
 
@@ -132,7 +149,7 @@ Local development needs none of these. See `server/.env.example`, `client/.env.e
 - **Everyone gets "Too many requests" together:** the proxy hop count is wrong. Try `TRUST_PROXY=1`, then redeploy.
 - **Registration returns 503:** no email provider is set on Render. Set `EMAIL_PROVIDER=brevo` and the Brevo variables.
 - **Registration returns 502 "could not send the verification email":** Brevo refused or timed out. Render's logs show `[email] brevo …` with the HTTP status and Brevo's error code:
-  - `status=401 code=unauthorized`: wrong API key, or Render's IP isn't authorised in Brevo (step 4 above).
+  - `status=401 code=unauthorized`: the API key is wrong, expired (its expiry date, or 90 days unused; see "Brevo API key expiry and rotation"), or Render's IP isn't authorised in Brevo (step 4 above).
   - `status=400`: the sender isn't verified in Brevo, or `EMAIL_FROM_ADDRESS` doesn't match it.
   - `timeout`: Brevo didn't answer in time; retry, or check https://status.brevo.com.
 - **Verification emails go to spam:** use a sender on your own authenticated domain (Brevo step 2).
