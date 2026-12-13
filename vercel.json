@@ -9,6 +9,7 @@
   "functions": {
     "api/index.mjs": {
       "maxDuration": 30,
+      "regions": ["sin1"],
       "includeFiles": "server/node_modules/.prisma/client/**"
     }
   },

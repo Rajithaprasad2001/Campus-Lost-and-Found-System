@@ -21,7 +21,7 @@ Neon PostgreSQL 16 (free plan, AWS Singapore; also stores uploaded images)
   - Everything else is rewritten to `/index.html` (React Router).
 - **Origin check.** Write requests are accepted only when the `Origin` header matches `CLIENT_URL`, or an origin listed in `CORS_ORIGINS`.
 - **Trust proxy.** `TRUST_PROXY=1`: Vercel is the only proxy hop, so `req.ip` is the real client IP and each user gets their own rate limit.
-- **Region.** The function runs in `sin1` (Singapore), next to the Neon database (AWS Singapore). A function far from the database would add a long round trip to every query.
+- **Region.** The function runs in `sin1` (Singapore), next to the Neon database (AWS Singapore). A function far from the database would add a long round trip to every query. `vercel.json` sets it both for the project and on the function itself, so it is part of the prebuilt output and overrides the dashboard's default region (Hobby allows one region). To check a deployment, run `curl -sI $PROD_URL/api/v1/health | grep -i x-vercel-id`: the value looks like `<edge>::sin1::<id>`, where the region before the id is where the function ran.
 - **Prisma.** `schema.prisma` lists `binaryTargets = ["native", "rhel-openssl-3.0.x"]`: `native` for local, Docker and CI, `rhel-openssl-3.0.x` for the Vercel runtime. `prisma generate` runs in every build, and `vercel.json` includes the generated client folder in the function bundle.
 - **Health checks.**
   - `GET /api/v1/health` (alias `/api/health`): liveness, with **no database access**.
