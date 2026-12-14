@@ -57,11 +57,11 @@ export function HomePage() {
   return <div className="uni-home"><div className="uni-wrap">
     <section className="uni-hero">
       <div className="uni-kicker"><span className="tiny-dot"/> Official University Property Custody &amp; Claim Verification Network</div>
-      <h1>Lost Something on Campus?<br/>We Protect, Verify &amp; Reconnect.</h1>
+      <h1>Lost Something on Campus?<br/><span>We Protect, Verify &amp; Reconnect.</span></h1>
       <p>Report missing property, submit found items, and follow every step with confidence. Authorized campus staff review reports before they are published.</p>
       <div className="uni-hero-actions">
         <Link to={user ? '/reports/new' : '/register'} className="uni-btn uni-btn-primary"><ClipboardList size={16}/> Report a Lost Item</Link>
-        <Link to={user ? '/reports/new' : '/register'} className="uni-btn uni-btn-peach"><ShieldCheck size={16}/> Deposit Found Property</Link>
+        <Link to={user ? '/reports/new' : '/register'} className="uni-btn uni-btn-secondary"><ShieldCheck size={16}/> Deposit Found Property</Link>
       </div>
       <div className="uni-directory-tag"><MapPin size={15}/> Browse approved reports and filter by campus location</div>
     </section>
